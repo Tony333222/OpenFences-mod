@@ -1138,7 +1138,7 @@ internal sealed class FenceManager : IDisposable
             if (profile.Fences.TryGetValue(m.Id, out var g))
             {
                 (m.Bounds, m.Monitor, m.MonitorWorkArea, m.Dpi) = (g.Bounds, g.Monitor, g.MonitorWorkArea, g.Dpi);
-                if (g.Page is { } page) m.Page = page;
+                if (g.Page is { } page) m.Page = Math.Clamp(page, 0, Math.Max(0, Document.Pages.Count - 1));
                 if (g.RolledUp is { } rolled) m.RolledUp = rolled;
             }
 
@@ -1234,21 +1234,72 @@ internal sealed class FenceManager : IDisposable
 
     // ---- 桌面分页：多页栅栏 -----------------------------------------------------------------
 
-    /// <summary>用到的页码（升序）；没有栅栏时当作只有第 0 页。</summary>
-    public List<int> Pages => Document.Fences.Count == 0 ? [0] : Document.Fences.Select(m => m.Page).Distinct().OrderBy(p => p).ToList();
+    /// <summary>分页配置或分页快捷键变化时调用（AppHost 重新注册全局热键，设置窗口刷新）。</summary>
+    public event Action? PagesChanged;
+
+    /// <summary>全部页码（0 起，升序）：即文档里配置的分页（至少 1 页，最多 9 页）。</summary>
+    public List<int> Pages => Enumerable.Range(0, Math.Max(1, Document.Pages.Count)).ToList();
 
     public int CurrentPage => Document.CurrentPage;
 
+    /// <summary>某一页实际生效的切换快捷键。</summary>
+    public string PageHotkey(int page) => Document.HotkeyFor(page);
+
+    /// <summary>是否还能新增分页（最多 <see cref="LayoutDocument.MaxPages"/> 页）。</summary>
+    public bool CanAddPage => Document.Pages.Count < LayoutDocument.MaxPages;
+
     private void NormalizeCurrentPage()
     {
-        var pages = Pages;
-        if (!pages.Contains(Document.CurrentPage)) Document.CurrentPage = pages[0];
+        if (Document.CurrentPage < 0 || Document.CurrentPage >= Document.Pages.Count) Document.CurrentPage = 0;
+    }
+
+    /// <summary>添加一个空分页并返回其页码；已达上限时返回 -1。</summary>
+    public int AddPage()
+    {
+        if (!WindowsBuilt || !CanAddPage) return -1;
+        Document.Pages.Add(new PageModel());
+        NormalizeCurrentPage();
+        ScheduleSave();
+        PagesChanged?.Invoke();
+        return Document.Pages.Count - 1;
+    }
+
+    /// <summary>
+    /// 删除一个分页（第 1 页不能删除）。该页上的栅栏全部搬到第 1 页，
+    /// 后面的分页序号依次前移，快照与当前页同步更新。
+    /// </summary>
+    public void DeletePage(int page)
+    {
+        if (!WindowsBuilt || page <= 0 || page >= Document.Pages.Count) return;
+        foreach (var m in Document.Fences)
+            m.Page = m.Page == page ? 0 : m.Page > page ? m.Page - 1 : m.Page;
+        // 所有布局方案快照里的页码同样平移，否则切回方案时栅栏会落到不存在的页
+        foreach (var (_, profile) in Document.Profiles)
+            foreach (var g in profile.Fences.Values)
+                if (g.Page is { } p)
+                    g.Page = p == page ? 0 : p > page ? p - 1 : p;
+        Document.Pages.RemoveAt(page);
+        if (Document.CurrentPage == page) Document.CurrentPage = 0;
+        else if (Document.CurrentPage > page) Document.CurrentPage--;
+        NormalizeCurrentPage();
+        ApplyPageVisibility();
+        ScheduleSave();
+        PagesChanged?.Invoke();
+    }
+
+    /// <summary>设置某页的切换快捷键；null 表示恢复默认快捷键。</summary>
+    public void SetPageHotkey(int page, string? hotkey)
+    {
+        if (page < 0 || page >= Document.Pages.Count) return;
+        Document.Pages[page].Hotkey = string.IsNullOrWhiteSpace(hotkey) ? null : hotkey;
+        ScheduleSave();
+        PagesChanged?.Invoke();
     }
 
     /// <summary>切到另一页：只显示这一页的栅栏（总开关关闭时都不显示）。</summary>
     public void SwitchPage(int page)
     {
-        if (!WindowsBuilt || page == Document.CurrentPage || !Pages.Contains(page)) return;
+        if (!WindowsBuilt || page == Document.CurrentPage || page < 0 || page >= Document.Pages.Count) return;
         Document.CurrentPage = page;
         foreach (var f in _fences) if (f.Model.Page == page) f.Touch();
         ApplyPageVisibility();
@@ -1267,18 +1318,19 @@ internal sealed class FenceManager : IDisposable
     /// <summary>把栅栏移到某一页；若当前页因此变空了，就切到还有栅栏的页。</summary>
     public void MoveFenceToPage(FenceWindow f, int page)
     {
-        if (!WindowsBuilt || f.Model.Page == page) return;
+        if (!WindowsBuilt || f.Model.Page == page || page < 0 || page >= Document.Pages.Count) return;
         f.Model.Page = page;
         NormalizeCurrentPage();
         ApplyPageVisibility();
         ScheduleSave();
     }
 
-    /// <summary>把栅栏移到新的一页，并立刻切到那一页。</summary>
+    /// <summary>把栅栏移到新的一页，并立刻切到那一页；已到分页上限时不动。</summary>
     public void MoveFenceToNewPage(FenceWindow f)
     {
-        if (!WindowsBuilt) return;
-        int page = Pages.Max() + 1;
+        if (!WindowsBuilt || !CanAddPage) return;
+        int page = AddPage();
+        if (page < 0) return;
         f.Model.Page = page;
         Document.CurrentPage = page;
         ApplyPageVisibility();

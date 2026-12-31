@@ -115,7 +115,7 @@ internal sealed partial class FenceWindow
             menu.Add(current ? L.T("Page {0}", page + 1) : L.T("Move to page {0}", page + 1),
                 () => _mgr.MoveFenceToPage(this, p), check: current);
         }
-        return menu.Line().Add(L.T("New page"), () => _mgr.MoveFenceToNewPage(this));
+        return menu.Line().Add(L.T("New page"), () => _mgr.MoveFenceToNewPage(this), enabled: _mgr.CanAddPage);
     }
 
     /// <summary>A normal fence is sorted once; a portal stays sorted. Free arrangement: the user drags the icons.</summary>

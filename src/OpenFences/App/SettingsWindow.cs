@@ -11,14 +11,14 @@ using RectI = OpenFences.Core.RectI;
 namespace OpenFences.App;
 
 /// <summary>
-/// 统一设置面板：左侧切页（常规 / 外观 / 自动收纳 / 布局方案），右侧即时生效并随 layout 保存。
+/// 统一设置面板：左侧切页（常规 / 外观 / 自动收纳 / 布局方案 / 分页管理），右侧即时生效并随 layout 保存。
 /// 自绘窗口（与热键对话框同风格），支持标题栏关闭按钮或 Esc 退出。
 /// </summary>
 internal sealed unsafe class SettingsWindow : Win32Window
 {
     private const int OuterW = 780, OuterH = 640;
-    private const int TabsX = 16, TabsW = 132, TabsTop = 22, TabH = 34, TabGap = 4;
-    private const int SideW = 160, ContentPad = 22;
+    private const int TabsX = 12, TabsW = 156, TabsTop = 22, TabH = 34, TabGap = 4;
+    private const int SideW = 180, ContentPad = 22;
     private const uint WS_CAPTION = 0x00C00000, WS_SYSMENU = 0x00080000;
     private const uint DT_LEFT = 0, DT_CENTER = 1, DT_VCENTER = 4, DT_SINGLELINE = 0x20, DT_END_ELLIPSIS = 0x8000;
     private const uint DT_WORDBREAK = 0x10, DT_CALCRECT = 0x400, WM_ERASEBKGND = 0x0014;
@@ -179,7 +179,7 @@ internal sealed unsafe class SettingsWindow : Win32Window
         _colX = SideW + ContentPad;
         _colW = Math.Max(220, cw - _colX - ContentPad);
 
-        string[] tabs = [L.T("General"), L.T("Appearance"), L.T("Auto-collect"), L.T("Layout profiles")];
+        string[] tabs = [L.T("General"), L.T("Appearance"), L.T("Auto-collect"), L.T("Layout profiles"), L.T("Page management")];
         for (int i = 0; i < tabs.Length; i++)
         {
             var r = new RectI(TabsX, TabsTop + i * (TabH + TabGap), TabsW, TabH);
@@ -198,7 +198,8 @@ internal sealed unsafe class SettingsWindow : Win32Window
             case 0: PaintGeneral(hdc, ref y); break;
             case 1: PaintAppearance(hdc, ref y); break;
             case 2: PaintAutoCollect(hdc, ref y); break;
-            default: PaintProfiles(hdc, ref y); break;
+            case 3: PaintProfiles(hdc, ref y); break;
+            default: PaintPages(hdc, ref y); break;
         }
         Native.ReleaseDC(Hwnd, hdc);
     }
@@ -330,6 +331,37 @@ internal sealed unsafe class SettingsWindow : Win32Window
             _mgr.WindowsBuilt && _mgr.Document.Profiles.Count > 1);
         y += 42;
         Note(hdc, ref y, L.T("Profiles are snapshots you switch between by hand; save over the active one to update it."));
+    }
+
+    /// <summary>分页管理：添加/删除分页、为每页设置切换快捷键。</summary>
+    private void PaintPages(nint hdc, ref int y)
+    {
+        Heading(hdc, ref y, L.T("Page management"));
+        Note(hdc, ref y, L.T("Page 1 can't be deleted; deleting another page moves its fences to page 1. Up to {0} pages.", LayoutDocument.MaxPages));
+        y += 2;
+        foreach (int page in _mgr.Pages)
+        {
+            bool current = page == _mgr.CurrentPage;
+            var row = new RectI(_colX, y, _colW, 34);
+            Fill(hdc, row, current ? Mix(_theme.Surface, _theme.Accent, 0.22f) : Mix(_theme.Surface, _theme.Text, 0.04f));
+            Text(hdc, (current ? "\u25CF  " : "") + L.T("Page {0}", page + 1), _font, current ? _theme.Text : Muted,
+                new RectI(row.X + 10, y, 120, 34), DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Text(hdc, _mgr.PageHotkey(page), _font, _theme.Text,
+                new RectI(row.X + 132, y, Math.Max(60, row.W - 132 - 184), 34),
+                DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+            Button(hdc, row.Right - 174, y + 2, 80, L.T("Set…"), () =>
+                HotkeyDialog.Show(result => _mgr.SetPageHotkey(page, result),
+                    L.T("Set a shortcut to switch to page {0}", page + 1),
+                    L.T("Esc cancels, Delete restores the default")));
+            Button(hdc, row.Right - 86, y + 2, 80, L.T("Delete"), () => _mgr.DeletePage(page), enabled: page > 0);
+            y += 38;
+        }
+        y += 4;
+        Button(hdc, _colX, y, 160, L.T("Add page"), () => _mgr.AddPage(), _mgr.CanAddPage);
+        y += 40;
+        Note(hdc, ref y, _mgr.CanAddPage
+            ? L.T("Each page can have its own shortcut; the default is Ctrl+Shift+1 … Ctrl+Shift+9.")
+            : L.T("The maximum of {0} pages has been reached.", LayoutDocument.MaxPages));
     }
 
     // ---- input -----------------------------------------------------------------------------

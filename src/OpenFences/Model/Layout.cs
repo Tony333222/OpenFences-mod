@@ -56,6 +56,15 @@ public sealed class FenceModel
 }
 
 /// <summary>
+/// 一个桌面分页的配置。列表中的索引即 <see cref="FenceModel.Page"/>（0 = 第 1 页）。
+/// </summary>
+public sealed class PageModel
+{
+    /// <summary>切换到此页的全局快捷键；null = 使用默认快捷键（Ctrl+Shift+页码）。</summary>
+    public string? Hotkey { get; set; }
+}
+
+/// <summary>
 /// 一套布局方案的快照：每块栅栏的位置、大小、所在页与卷起状态。名字、内容与外观属于栅栏本身，
 /// 不随方案变化，仍保存在 <see cref="FenceModel"/> 上。方案只在用户显式保存时更新。
 /// </summary>
@@ -125,8 +134,21 @@ public sealed class LayoutDocument
     public bool ShortcutArrowsDefault { get; set; } = true;
     /// <summary>Automatic collecting of new desktop items is paused; manual commands still work.</summary>
     public bool AutoCollectPaused { get; set; }
+    /// <summary>桌面分页允许的最大数量。</summary>
+    public const int MaxPages = 9;
+    /// <summary>桌面分页配置（至少 1 页，最多 <see cref="MaxPages"/> 页）；索引即 <see cref="FenceModel.Page"/>。</summary>
+    public List<PageModel> Pages { get; set; } = [];
     /// <summary>当前显示的桌面分页。</summary>
     public int CurrentPage { get; set; }
+
+    /// <summary>某一页的默认快捷键（第 1 页 = Ctrl+Shift+1，以此类推）。</summary>
+    public static string DefaultHotkey(int page) => $"Ctrl+Shift+{page + 1}";
+
+    /// <summary>某一页实际生效的快捷键：配置了就用配置的，否则用默认快捷键。</summary>
+    public string HotkeyFor(int page) =>
+        page >= 0 && page < Pages.Count && !string.IsNullOrWhiteSpace(Pages[page].Hotkey)
+            ? Pages[page].Hotkey!
+            : DefaultHotkey(page);
     /// <summary>双击桌面空白隐藏/恢复所有图标。</summary>
     public bool HideIconsOnDoubleClick { get; set; } = true;
     /// <summary>闲置多少分钟后自动卷起栅栏；0 = 关闭。</summary>
@@ -237,7 +259,9 @@ public sealed class LayoutStore
             RecoveredFromBackup = true;
             return Migrate(backup);
         }
-        return new LayoutDocument();
+        var fresh = new LayoutDocument();
+        fresh.Pages.Add(new PageModel()); // 新布局至少有一页
+        return fresh;
     }
 
     /// <summary>
@@ -254,6 +278,20 @@ public sealed class LayoutStore
     /// </summary>
     private LayoutDocument Migrate(LayoutDocument doc)
     {
+        // 分页配置：旧布局没有这个字段，按栅栏所在的页码推导出页数（至少 1 页）。
+        doc.Pages = (doc.Pages ?? []).Where(p => p is not null).ToList();
+        if (doc.Pages.Count == 0)
+        {
+            int count = 1;
+            foreach (var m in doc.Fences) count = Math.Max(count, m.Page + 1);
+            for (int i = 0; i < Math.Min(count, LayoutDocument.MaxPages); i++) doc.Pages.Add(new PageModel());
+        }
+        if (doc.Pages.Count > LayoutDocument.MaxPages)
+            doc.Pages.RemoveRange(LayoutDocument.MaxPages, doc.Pages.Count - LayoutDocument.MaxPages);
+        foreach (var m in doc.Fences)
+            if (m.Page < 0 || m.Page >= doc.Pages.Count) m.Page = 0;
+        if (doc.CurrentPage < 0 || doc.CurrentPage >= doc.Pages.Count) doc.CurrentPage = 0;
+
         if (doc.Version < 2)
         {
             var primaryWa = _primaryWorkArea();

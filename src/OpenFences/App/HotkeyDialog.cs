@@ -16,11 +16,13 @@ internal sealed unsafe class HotkeyDialog : Win32Window
     private nint _background, _font, _bigFont;
     private Action<string?>? _done;
     private string _center = "";
+    private string? _prompt, _footer;
     private static HotkeyDialog? s_active;
 
     /// <summary>Opens the dialog. <paramref name="done"/> receives the new hotkey, or null to clear it;
-    /// it is not called when the user cancels with Esc.</summary>
-    public static void Show(Action<string?> done)
+    /// it is not called when the user cancels with Esc. <paramref name="prompt"/> / <paramref name="footer"/>
+    /// 可选地覆盖顶部说明与底部提示（分页快捷键对话框用）。</summary>
+    public static void Show(Action<string?> done, string? prompt = null, string? footer = null)
     {
         s_active?.Dispose(); // a second request replaces the first dialog
         var d = new HotkeyDialog
@@ -28,6 +30,8 @@ internal sealed unsafe class HotkeyDialog : Win32Window
             _done = done,
             _theme = Theme.Current(),
             _center = L.T("Press a key combination…"),
+            _prompt = prompt,
+            _footer = footer,
         };
         d._background = Native.CreateSolidBrush(d._theme.Surface.ColorRef());
         d._font = Native.CreateFontW(-15, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5 /*CLEARTYPE*/, 0, "Segoe UI");
@@ -86,7 +90,7 @@ internal sealed unsafe class HotkeyDialog : Win32Window
         Native.SetTextColor(hdc, _theme.Text.ColorRef());
         Native.SelectObject(hdc, _font);
         var top = new RECT(0, 14, w, 42);
-        Native.DrawTextW(hdc, L.T("Set a shortcut to show or hide the fences"), -1, &top,
+        Native.DrawTextW(hdc, _prompt ?? L.T("Set a shortcut to show or hide the fences"), -1, &top,
             Native.DT_CENTER | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
         Native.SetTextColor(hdc, _theme.Accent.ColorRef());
         Native.SelectObject(hdc, _bigFont);
@@ -96,7 +100,7 @@ internal sealed unsafe class HotkeyDialog : Win32Window
         Native.SetTextColor(hdc, _theme.Text.ColorRef());
         Native.SelectObject(hdc, _font);
         var bot = new RECT(0, h - 30, w, h - 8);
-        Native.DrawTextW(hdc, L.T("Esc cancels, Delete clears"), -1, &bot,
+        Native.DrawTextW(hdc, _footer ?? L.T("Esc cancels, Delete clears"), -1, &bot,
             Native.DT_CENTER | Native.DT_SINGLELINE | Native.DT_NOPREFIX);
         Native.ReleaseDC(Hwnd, hdc);
     }

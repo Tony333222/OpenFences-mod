@@ -17,6 +17,8 @@ internal sealed unsafe class AppHost : Win32Window
     /// <summary>桌面空白双击（由 DesktopDoubleClick 钩子投递）。</summary>
     internal const uint WM_DESKTOP_DBLCLICK = Native.WM_APP + 4;
     private const int HotkeyShowFences = 0x0F10; // RegisterHotKey id, echoed back in WM_HOTKEY's wParam
+    /// <summary>分页切换热键的 RegisterHotKey id 起点（第 n 页 = HotkeyPageBase + n）。</summary>
+    private const int HotkeyPageBase = 0x0F20;
     private const uint SPI_SETDESKWALLPAPER = 0x0014, WM_QUERYENDSESSION = 0x0011, WM_ENDSESSION = 0x0016;
     private const long ENDSESSION_CLOSEAPP = 0x1;
     private readonly uint _taskbarCreated = Native.RegisterWindowMessageW("TaskbarCreated");
@@ -48,6 +50,13 @@ internal sealed unsafe class AppHost : Win32Window
             host._mgr.Watcher = new ChangeWatcher(host.Hwnd, WM_SHELLCHANGE);
             host.AddTrayIcon();
             host.ApplyShowFencesHotkey();
+            host.ApplyPageHotkeys();
+            // 分页增减或快捷键变化后：重新注册全局热键并刷新设置窗口
+            host._mgr.PagesChanged += () =>
+            {
+                host.ApplyPageHotkeys();
+                host._settings?.Refresh();
+            };
             AppDomain.CurrentDomain.UnhandledException += (_, e) =>
             {
                 Log.Error("Unhandled exception", e.ExceptionObject as Exception);
@@ -120,9 +129,17 @@ internal sealed unsafe class AppHost : Win32Window
             case WM_SHELLCHANGE:
                 _mgr.OnShellChange(ChangeWatcher.Decode(w, l));
                 return 0;
-            case Native.WM_HOTKEY when (int)w == HotkeyShowFences:
-                _mgr.SetFencesVisible(!_mgr.FencesVisible);
+            case Native.WM_HOTKEY:
+            {
+                int id = (int)w;
+                if (id == HotkeyShowFences) _mgr.SetFencesVisible(!_mgr.FencesVisible);
+                else if (id >= HotkeyPageBase && id < HotkeyPageBase + LayoutDocument.MaxPages)
+                {
+                    _mgr.SwitchPage(id - HotkeyPageBase);
+                    _settings?.Refresh(); // 设置窗口若开着，刷新当前页标记
+                }
                 return 0;
+            }
             case WM_TRAY:
             {
                 uint ev = (uint)Native.LoWord(l);
@@ -247,7 +264,7 @@ internal sealed unsafe class AppHost : Win32Window
         foreach (int page in _mgr.Pages)
         {
             int p = page;
-            menu.Add(L.T("Page {0}", page + 1), () => _mgr.SwitchPage(p), check: page == _mgr.CurrentPage);
+            menu.Add(L.T("Page {0}", page + 1), () => _mgr.SwitchPage(p), check: page == _mgr.CurrentPage, keys: _mgr.PageHotkey(page));
         }
         return menu.Line().Add(L.T("Next page"), _mgr.NextPage, _mgr.Pages.Count > 1);
     }
@@ -285,6 +302,21 @@ internal sealed unsafe class AppHost : Win32Window
         if (Hotkey.TryParse(_mgr.Document.ShowFencesHotkey, out uint mods, out uint vk)
             && !Native.RegisterHotKey(Hwnd, HotkeyShowFences, mods | Native.MOD_NOREPEAT, vk))
             Log.Error($"Could not register the hotkey '{_mgr.Document.ShowFencesHotkey}' (maybe already in use).");
+    }
+
+    /// <summary>按当前分页配置（重新）注册每个分页的全局切换热键。</summary>
+    private void ApplyPageHotkeys()
+    {
+        for (int i = 0; i < LayoutDocument.MaxPages; i++)
+        {
+            int id = HotkeyPageBase + i;
+            Native.UnregisterHotKey(Hwnd, id);
+            if (i >= _mgr.Document.Pages.Count) continue;
+            string? text = _mgr.PageHotkey(i);
+            if (Hotkey.TryParse(text, out uint mods, out uint vk)
+                && !Native.RegisterHotKey(Hwnd, id, mods | Native.MOD_NOREPEAT, vk))
+                Log.Error($"Could not register the hotkey for page {i + 1} '{text}' (maybe already in use).");
+        }
     }
 
     private SettingsWindow? _settings;

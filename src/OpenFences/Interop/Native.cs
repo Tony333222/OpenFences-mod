@@ -149,6 +149,18 @@ public struct ICONINFO
     public nint hbmColor;
 }
 
+/// <summary>comctl32 图像列表绘制参数（IImageList::Draw）。</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct IMAGELISTDRAWPARAMS
+{
+    public uint cbSize;
+    public nint himl;
+    public int i;
+    public nint hdcDst;
+    public int x, y, cx, cy, xBitmap, yBitmap;
+    public uint rgbFg, rgbB, fStyle, dwRop, fState, Frame, crEffect;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 public struct SHELLEXECUTEINFOW
 {
@@ -194,6 +206,17 @@ public struct SHChangeNotifyEntry
 {
     public nint pidl;
     public int fRecursive;
+}
+
+/// <summary>低级鼠标钩子回调的坐标信息（WH_MOUSE_LL）。</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct MSLLHOOKSTRUCT
+{
+    public POINT pt;
+    public uint mouseData;
+    public uint flags;
+    public uint time;
+    public nuint dwExtraInfo;
 }
 
 /// <summary>OLE VARIANT (24 bytes on x64). Only VT_EMPTY / VT_I4 are used.</summary>
@@ -246,7 +269,7 @@ public static unsafe partial class Native
     public const uint TPM_RETURNCMD = 0x0100, TPM_RIGHTBUTTON = 0x0002;
 
     public const int SM_XVIRTUALSCREEN = 76, SM_YVIRTUALSCREEN = 77, SM_CXVIRTUALSCREEN = 78, SM_CYVIRTUALSCREEN = 79,
-        SM_CXDRAG = 68, SM_CYDRAG = 69;
+        SM_CXDRAG = 68, SM_CYDRAG = 69, SM_REMOTESESSION = 0x1000;
 
     public const uint ULW_ALPHA = 0x00000002;
     public const byte AC_SRC_OVER = 0, AC_SRC_ALPHA = 1;
@@ -382,6 +405,11 @@ public static unsafe partial class Native
     public static partial nint SetWinEventHook(uint eventMin, uint eventMax, nint hmod,
         delegate* unmanaged<nint, uint, nint, int, int, uint, uint, void> proc, uint pid, uint tid, uint flags);
     [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool UnhookWinEvent(nint hook);
+    [LibraryImport("user32.dll", SetLastError = true)]
+    public static partial nint SetWindowsHookExW(int idHook, delegate* unmanaged<int, nint, nint, nint> proc, nint hmod, uint threadId);
+    [LibraryImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static partial bool UnhookWindowsHookEx(nint hook);
+    [LibraryImport("user32.dll")] public static partial nint CallNextHookEx(nint hook, int code, nint wParam, nint lParam);
+    [LibraryImport("user32.dll")] public static partial uint GetDoubleClickTime();
 
     [LibraryImport("user32.dll")] public static partial nint LoadImageW(nint inst, nint name, uint type, int cx, int cy, uint flags);
 
@@ -442,6 +470,11 @@ public static unsafe partial class Native
     /// <summary>SHChangeNotify with SHCNF_PATHW | SHCNF_FLUSHNOWAIT: delivered promptly without blocking on listeners.</summary>
     public static void SHChangeNotifyPathNoWait(int eventId, string path) => SHChangeNotifyW(eventId, 0x0005 | 0x3000, path, 0);
     [LibraryImport("shell32.dll")] public static partial int SHGetKnownFolderPath(in Guid rfid, uint flags, nint token, out nint path);
+    [LibraryImport("shell32.dll")] public static partial int SHGetImageList(int imageList, in Guid riid, out nint ppv);
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int SHGetIconOverlayIndexW(string iconPath, int iconIndex);
+    public const int SHIL_LARGE = 0, SHIL_EXTRALARGE = 2, SHIL_JUMBO = 4;
+    public const uint ILD_TRANSPARENT = 1;
     [LibraryImport("shell32.dll")] public static partial int SHFileOperationW(SHFILEOPSTRUCTW* op);
     public const uint FO_MOVE = 1, FO_COPY = 2, FO_DELETE = 3;
     // FOF_WANTNUKEWARNING: if the file cannot be recycled (bin disabled or full), ask instead of silently deleting it for good.

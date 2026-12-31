@@ -1,5 +1,5 @@
-using OpenFences.App;
 using OpenFences.Core;
+using OpenFences.App;
 using OpenFences.Desktop;
 using OpenFences.Rendering;
 
@@ -12,7 +12,7 @@ namespace OpenFences.Shell;
 /// </summary>
 /// <param name="load">Extracts an icon in the background and answers on the UI thread; null = there is none.</param>
 /// <param name="changed">Another icon for this path: paint the fences that show it.</param>
-internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action<string> changed)
+internal sealed class ItemIcons(Action<Pidl, int, bool, Action<Picture?>> load, Action<string> changed)
 {
     private sealed class Icon
     {
@@ -25,7 +25,7 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
         public object? Request;
     }
 
-    private readonly Dictionary<string, Dictionary<int, Icon>> _icons = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Dictionary<(int Size, bool Arrows), Icon>> _icons = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, ItemFacts> _facts = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Where shortcuts lead that have no <see cref="_facts"/>, such as those on the desktop.</summary>
     private readonly Dictionary<string, (long Written, ShortcutTarget? Target)> _targets = new(StringComparer.OrdinalIgnoreCase);
@@ -42,28 +42,32 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
 
     /// <summary>What to paint now; null while there is nothing yet.</summary>
     /// <param name="portal">Its icons have their own loader, so a slow folder can't hold up other fences, and a limit.</param>
-    public Picture? Get(DesktopItem item, int size, FolderPortal? portal = null)
+    /// <param name="shortcutArrows">Show the system shortcut arrow on shortcut icons.</param>
+    public Picture? Get(DesktopItem item, int size, FolderPortal? portal = null, bool shortcutArrows = false)
     {
         string path = item.ParsingName;
-        portal?.IconUse.Touch((path, size));
-        var icon = Entry(path, size);
-        if (icon.Wanted) Request(item.Pidl, path, size, icon, portal);
-        return icon.Pixels;
+        var key = (size, shortcutArrows);
+        portal?.IconUse.Touch((path, size, shortcutArrows));
+        var icon = Entry(path, key);
+        if (icon.Wanted) Request(item.Pidl, path, key, icon, portal);
+        if (icon.Pixels is not null) return icon.Pixels;
+        // 切换箭头时先沿用另一档的图标，别让图标空一下；新的一档到了马上替换。
+        return _icons.TryGetValue(path, out var sizes) && sizes.TryGetValue((size, !shortcutArrows), out var other) ? other.Pixels : null;
     }
 
-    private Icon Entry(string path, int size)
+    private Icon Entry(string path, (int Size, bool Arrows) key)
     {
         if (!_icons.TryGetValue(path, out var sizes)) _icons[path] = sizes = [];
-        if (!sizes.TryGetValue(size, out var icon)) sizes[size] = icon = new Icon();
+        if (!sizes.TryGetValue(key, out var icon)) sizes[key] = icon = new Icon();
         return icon;
     }
 
-    private void Request(Pidl pidl, string path, int size, Icon icon, FolderPortal? portal)
+    private void Request(Pidl pidl, string path, (int Size, bool Arrows) key, Icon icon, FolderPortal? portal)
     {
         var request = icon.Request = new object();
         icon.Wanted = false;
         if (portal is null) { Requested++; Outstanding++; }
-        (portal is null ? load : portal.Icons.Request)(pidl, size, px =>
+        (portal is null ? load : portal.Icons.Request)(pidl, key.Size, key.Arrows, px =>
         {
             if (portal is null) Outstanding--;
             if (_ended) return;
@@ -71,7 +75,7 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
             {
                 icon.Pixels = px;
                 icon.Current = !icon.Wanted; // or it changed once more meanwhile
-                foreach (var old in portal?.IconUse.TakeOldest() ?? []) Remove(old.Path, old.Size); // extracted again when it is scrolled back into view
+                foreach (var old in portal?.IconUse.TakeOldest() ?? []) Remove(old.Path, old.Size, old.Arrows); // extracted again when it is scrolled back into view
             }
             changed(path);
         });
@@ -88,9 +92,9 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
         if (_icons.Remove(path, out var sizes)) foreach (var icon in sizes.Values) icon.Request = null;
     }
 
-    public void Remove(string path, int size)
+    public void Remove(string path, int size, bool arrows)
     {
-        if (_icons.TryGetValue(path, out var sizes) && sizes.Remove(size, out var icon)) icon.Request = null;
+        if (_icons.TryGetValue(path, out var sizes) && sizes.Remove((size, arrows), out var icon)) icon.Request = null;
     }
 
     /// <summary>The file has changed.</summary>
@@ -169,13 +173,13 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
     /// Takes over what was read about an item in the background during start-up, with last session's icons:
     /// they are shown right away and still extracted afresh.
     /// </summary>
-    public void TakePrefetched(ItemFacts facts, List<(int Size, Picture Px)> icons)
+    public void TakePrefetched(ItemFacts facts, List<(int Size, bool Arrows, Picture Px)> icons)
     {
         if (_changedSinceStart is not { } outdated || facts.Locked || outdated.Contains(facts.Path)) return;
         _facts.TryAdd(facts.Path, facts);
-        foreach (var (size, px) in icons)
+        foreach (var (size, arrows, px) in icons)
         {
-            var icon = Entry(facts.Path, size);
+            var icon = Entry(facts.Path, (size, arrows));
             if (icon.Pixels is not null) continue;
             icon.Pixels = px;
             icon.Current = true;
@@ -194,8 +198,8 @@ internal sealed class ItemIcons(Action<Pidl, int, Action<Picture?>> load, Action
         {
             if (!wanted(path)) continue;
             long? stamp = _facts.TryGetValue(path, out var f) ? f.Stamp : null;
-            foreach (var (size, icon) in sizes)
-                if (icon is { Current: true, Pixels: { } px }) list.Add(new CachedIcon(path, size, px, stamp));
+            foreach (var ((size, arrows), icon) in sizes)
+                if (icon is { Current: true, Pixels: { } px }) list.Add(new CachedIcon(path, size, arrows, px, stamp));
         }
         return list;
     }

@@ -1,9 +1,8 @@
+using OpenFences.Core;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
-using OpenFences.Core;
 using OpenFences.Desktop;
-using OpenFences.Interop;
 using OpenFences.Model;
 using OpenFences.Rendering;
 using OpenFences.Shell;
@@ -51,7 +50,7 @@ internal sealed class StartupPrefetch
     public sealed record LoadedLayout(LayoutStore Store, LayoutDocument Document, List<(string Title, uint Dpi, string[] Items)> Fences);
 
     /// <summary>An item as it is on disk, with last session's icons if they are still right.</summary>
-    public sealed record CheckedItem(ItemFacts Facts, List<(int Size, Picture Px)> Icons);
+    public sealed record CheckedItem(ItemFacts Facts, List<(int Size, bool Arrows, Picture Px)> Icons);
 
     public static string IconCachePath => AppPaths.File("iconcache.bin");
 
@@ -155,7 +154,7 @@ internal sealed class StartupPrefetch
     {
         var facts = ItemFacts.Read(path);
         if (facts.Stamp == 0) return; // virtual, or gone
-        var icons = new List<(int, Picture)>();
+        var icons = new List<(int Size, bool Arrows, Picture Px)>();
         if (!facts.Locked && _icons?.GetAwaiter().GetResult() is { } cache)
         {
             icons = cache.Find(path, facts.Stamp);

@@ -16,9 +16,9 @@
     <Product>OpenFences</Product>
     <AssemblyTitle>OpenFences</AssemblyTitle>
     <Description>Native desktop icon organizer for Windows 10/11</Description>
-    <Authors>amemiya02</Authors>
-    <Copyright>Copyright (c) 2026 amemiya02</Copyright>
-    <RepositoryUrl>https://github.com/amemiya02/OpenFences</RepositoryUrl>
+    <Authors>amemiya02, tony333222</Authors>
+    <Copyright>Copyright (c) 2026 amemiya02; modifications Copyright (c) 2026 tony333222</Copyright>
+    <RepositoryUrl>https://github.com/tony333222/OpenFences-mod</RepositoryUrl>
     <InvariantGlobalization>false</InvariantGlobalization>
 
     <!-- Performance: everything is written to be trimming / NativeAOT clean.

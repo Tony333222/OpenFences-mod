@@ -22,7 +22,9 @@ internal sealed class Portals(SynchronizationContext ui, Workspace space, Action
     {
         if (m.FolderPath is not { } folder) return;
         var storage = StorageFolders();
-        _open[m.Id] = new FolderPortal(folder, m.Sort, ui, p => IsForbidden(p, storage), (gone, files) => changed(m, gone, files), storage);
+        // 自由排列的门户：把用户摆好的顺序交给它，否则新顺序会丢。
+        _open[m.Id] = new FolderPortal(folder, m.Sort, ui, p => IsForbidden(p, storage), (gone, files) => changed(m, gone, files), storage,
+            freeOrder: m.Sort == SortMode.Free ? m.FreeOrder : null);
     }
 
     public void Close(FenceModel m)

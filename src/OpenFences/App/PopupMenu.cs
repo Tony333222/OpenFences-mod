@@ -29,9 +29,10 @@ internal sealed class PopupMenu
         return this;
     }
 
-    public PopupMenu Add(string text, PopupMenu sub, bool check = false)
+    public PopupMenu Add(string text, PopupMenu sub, bool check = false, bool enabled = true)
     {
-        _entries.Add(new Entry(Escape(text), Native.MF_POPUP | (check ? Native.MF_CHECKED : 0), null, sub));
+        _entries.Add(new Entry(Escape(text),
+            Native.MF_POPUP | (check ? Native.MF_CHECKED : 0) | (enabled ? 0 : Native.MF_GRAYED), null, sub));
         return this;
     }
 

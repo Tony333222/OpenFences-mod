@@ -19,11 +19,15 @@ public sealed record Theme(
 {
     private static readonly Color4 s_white = new(1f, 1f, 1f, 1f), s_black = new(0f, 0f, 0f, 1f), s_nearBlack = new(0.08f, 0.08f, 0.08f, 1f);
 
-    public static Theme Current()
+    public static Theme Current() => Resolve(null);
+
+    /// <param name="preference">"light" / "dark"; null = follow Windows (high contrast still wins).</param>
+    public static Theme Resolve(string? preference)
     {
         // OPENFENCES_THEME=dark|light: developer aid (documentation screenshots in both themes).
-        string? wanted = AppPaths.NonEmpty("OPENFENCES_THEME");
-        if (wanted is null && IsHighContrast()) return Contrast(SystemColor(5 /*COLOR_WINDOW*/), SystemColor(8 /*COLOR_WINDOWTEXT*/), SystemColor(13 /*COLOR_HIGHLIGHT*/));
+        string? forced = AppPaths.NonEmpty("OPENFENCES_THEME");
+        if (forced is null && IsHighContrast()) return Contrast(SystemColor(5 /*COLOR_WINDOW*/), SystemColor(8 /*COLOR_WINDOWTEXT*/), SystemColor(13 /*COLOR_HIGHLIGHT*/));
+        string? wanted = forced ?? (preference is "light" or "dark" ? preference : null);
         bool dark = wanted is null ? ReadDword(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) == 0 : wanted == "dark";
         // AccentColor is stored as 0xAABBGGRR.
         var accent = FromBgr((uint)ReadDword(@"Software\Microsoft\Windows\DWM", "AccentColor", unchecked((int)0xFFD47800)));

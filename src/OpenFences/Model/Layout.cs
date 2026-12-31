@@ -8,6 +8,11 @@ public sealed class FenceModel
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Title { get; set; } = "New fence";
+    /// <summary>
+    /// Where the fence is, relative to the top-left corner of the primary monitor's work area (v2).
+    /// v1 stored desktop-absolute coordinates, which break when the display topology changes
+    /// (remote desktop, docking). LayoutStore.Migrate converts old files on load.
+    /// </summary>
     public RectI Bounds { get; set; }
     public string? Monitor { get; set; }
     public RectI MonitorWorkArea { get; set; }
@@ -15,10 +20,14 @@ public sealed class FenceModel
     public bool RolledUp { get; set; }
     /// <summary>True = the fence is pinned: it can't be moved or resized.</summary>
     public bool Locked { get; set; }
+    /// <summary>桌面分页的页码（0 = 第一页）。</summary>
+    public int Page { get; set; }
     /// <summary>Desktop-absolute parsing names, in display order.</summary>
     public ItemList Items { get; set; } = [];
     /// <summary>Icon size in logical pixels; 0 = follow the desktop's icon size.</summary>
     public int IconSize { get; set; }
+    /// <summary>Show the system shortcut arrow on shortcut icons; off = the plain icon.</summary>
+    public bool ShortcutArrows { get; set; } = true;
     /// <summary>Background transparency in percent: 0 = solid acrylic, 100 = only icons and labels.</summary>
     public int Transparency { get; set; }
     /// <summary>Non-null = folder portal: the fence shows this folder and <see cref="Items"/> stays empty.</summary>
@@ -27,6 +36,12 @@ public sealed class FenceModel
     public bool IsPortal => FolderPath is not null;
     /// <summary>Display order of a portal.</summary>
     public SortMode Sort { get; set; }
+    /// <summary>
+    /// 自由排列（Sort = Free）时用户拖动决定的顺序：门户项目的解析路径，按显示顺序排列。
+    /// 不在此表中的新项目（如文件夹里新建的文件）按名称排在后面。普通栅栏不用它。
+    /// </summary>
+    private List<string> _freeOrder = [];
+    public List<string> FreeOrder { get => _freeOrder; set => _freeOrder = value ?? []; }
     /// <summary>Kinds of new desktop items this fence collects.</summary>
     public ItemKinds Collect { get; set; }
     /// <summary>Name patterns of new desktop items this fence collects, see <see cref="NamePattern"/>.</summary>
@@ -40,14 +55,82 @@ public sealed class FenceModel
     public static int ClampTransparency(int percent) => Math.Clamp(percent, 0, 100);
 }
 
+/// <summary>
+/// 一套布局方案的快照：每块栅栏的位置、大小、所在页与卷起状态。名字、内容与外观属于栅栏本身，
+/// 不随方案变化，仍保存在 <see cref="FenceModel"/> 上。方案只在用户显式保存时更新。
+/// </summary>
+public sealed class LayoutProfile
+{
+    /// <summary>User-visible name of this arrangement (empty = one of the old session-kind ones).</summary>
+    public string Name { get; set; } = "";
+    /// <summary>
+    /// 旧版记录的显示器组合签名（见 <see cref="Desktop.Monitors.Signature"/>），保留仅为兼容旧数据；
+    /// 现在方案只由用户手动切换，不再按显示器组合自动匹配。
+    /// </summary>
+    public string? Match { get; set; }
+    /// <summary>For the user: what the monitors looked like when this arrangement was saved.</summary>
+    public string Description { get; set; } = "";
+    public DateTime Updated { get; set; }
+    /// <summary>The primary monitor's work area the bounds below are measured against.</summary>
+    public RectI PrimaryWorkArea { get; set; }
+    /// <summary>Keyed by <see cref="FenceModel.Id"/>, so a fence keeps its place when it is renamed or re-sorted.</summary>
+    public Dictionary<Guid, FenceGeometry> Fences { get; set; } = [];
+}
+
+/// <summary>One fence's place in one kind of session.</summary>
+public sealed class FenceGeometry
+{
+    /// <summary>Relative to <see cref="LayoutProfile.PrimaryWorkArea"/>, not to the desktop.</summary>
+    public RectI Bounds { get; set; }
+    public string? Monitor { get; set; }
+    public RectI MonitorWorkArea { get; set; }
+    public uint Dpi { get; set; }
+    /// <summary>桌面分页页码；null = 这套方案没记录（旧数据），应用时保持原值。</summary>
+    public int? Page { get; set; }
+    /// <summary>是否卷起；null = 没记录（旧数据），应用时保持原值。</summary>
+    public bool? RolledUp { get; set; }
+}
+
 public sealed class LayoutDocument
 {
-    public int Version { get; set; } = 1;
+    /// <summary>
+    /// 3 = arrangements are kept per kind of session (see <see cref="Profiles"/>).
+    /// 2 = bounds are relative to the primary monitor's work area, not desktop-absolute.
+    /// </summary>
+    public int Version { get; set; } = 3;
     public List<FenceModel> Fences { get; set; } = [];
+    /// <summary>
+    /// The primary monitor's work area the fence bounds were written against: the origin of the frame
+    /// <see cref="FenceModel.Bounds"/> lives in. Saved so a fence can be put back relative to the primary
+    /// monitor even when this session's topology (and therefore the origin) is a different one.
+    /// </summary>
+    public RectI PrimaryWorkArea { get; set; }
+    /// <summary>
+    /// One arrangement per kind of session, keyed by <see cref="Desktop.Monitors.SessionKind"/> ("console",
+    /// "rdp"). A remote desktop shows the same monitors in a different coordinate space, so the arrangement
+    /// that fits the local desktop does not fit it; each kind keeps its own.
+    /// </summary>
+    public Dictionary<string, LayoutProfile> Profiles { get; set; } = [];
+    /// <summary>This arrangement is used when no profile matches the current displays.</summary>
+    public string? DefaultProfile { get; set; }
+    /// <summary>Key in <see cref="Profiles"/> of the profile in force (the one manual changes are saved to).</summary>
+    public string? ActiveProfile { get; set; }
     /// <summary>Desktop folder flags captured before OpenFences changed them; restored on exit.</summary>
     public uint? OriginalFolderFlags { get; set; }
     /// <summary>Peek a rolled-up fence open while hovering it.</summary>
     public bool HoverPeek { get; set; } = true;
+    /// <summary>UI theme: null = follow Windows, "light" or "dark".</summary>
+    public string? Theme { get; set; }
+    /// <summary>New fences show the system shortcut arrow (each fence keeps its own setting).</summary>
+    public bool ShortcutArrowsDefault { get; set; } = true;
+    /// <summary>Automatic collecting of new desktop items is paused; manual commands still work.</summary>
+    public bool AutoCollectPaused { get; set; }
+    /// <summary>当前显示的桌面分页。</summary>
+    public int CurrentPage { get; set; }
+    /// <summary>双击桌面空白隐藏/恢复所有图标。</summary>
+    public bool HideIconsOnDoubleClick { get; set; } = true;
+    /// <summary>闲置多少分钟后自动卷起栅栏；0 = 关闭。</summary>
+    public int AutoRollUpMinutes { get; set; } = 30;
     /// <summary>UI language: null = Windows language, "en" or "zh-Hans".</summary>
     public string? Language { get; set; }
     /// <summary>Global hotkey that shows/hides the fences, e.g. "Ctrl+Alt+F". null = none set.</summary>
@@ -116,10 +199,13 @@ public sealed class LayoutStore
 {
     private readonly string _path;
     private readonly int _lockedRetryMs;
+    private readonly Func<Core.RectI> _primaryWorkArea;
     private readonly object _saving = new(); // the crash handler saves from any thread
 
     /// <param name="lockedRetryMs">How long <see cref="Load"/> waits for another program (a virus scanner) to let go of the file.</param>
-    public LayoutStore(string path, int lockedRetryMs = 3_000) => (_path, _lockedRetryMs) = (path, lockedRetryMs);
+    /// <param name="primaryWorkArea">The primary monitor's work area right now; only used to migrate v1 layouts.</param>
+    public LayoutStore(string path, int lockedRetryMs = 3_000, Func<Core.RectI>? primaryWorkArea = null)
+        => (_path, _lockedRetryMs, _primaryWorkArea) = (path, lockedRetryMs, primaryWorkArea ?? (() => Desktop.Monitors.Primary.WorkArea));
 
     public static string DefaultPath =>
         App.AppPaths.LayoutPath;
@@ -142,16 +228,62 @@ public sealed class LayoutStore
             var stamp = Stamp(_path);
             var doc = ReadPatiently(_path);
             (_checked, _checkedGood) = (stamp, doc?.Fences.Count > 0);
-            if (doc is not null) return doc;
+            if (doc is not null) return Migrate(doc);
             KeepDamaged();
         }
         // Starting empty would send every stored file back to the desktop, so prefer the last good copy.
         if (File.Exists(BackupPath) && ReadPatiently(BackupPath) is { } backup)
         {
             RecoveredFromBackup = true;
-            return backup;
+            return Migrate(backup);
         }
         return new LayoutDocument();
+    }
+
+    /// <summary>
+    /// Brings an older layout up to date, and drops arrangements of fences that no longer exist.
+    ///
+    /// v1 stored desktop-absolute bounds, in one frame for the whole document: converted to the v2 frame by
+    /// subtracting the primary work area's origin, the same origin for every fence so they all stay in one
+    /// frame relative to the primary monitor. v1 did not record that origin, so the one from this session is
+    /// the best available guess; a layout saved on the same desktop converts exactly.
+    ///
+    /// v2 kept a single arrangement for every session. v3 keeps one per kind of session, so that arrangement
+    /// becomes the console one — the places the fences had on the local desktop, which is what a remote
+    /// session should stop borrowing.
+    /// </summary>
+    private LayoutDocument Migrate(LayoutDocument doc)
+    {
+        if (doc.Version < 2)
+        {
+            var primaryWa = _primaryWorkArea();
+            foreach (var m in doc.Fences) m.Bounds = m.Bounds.Offset(-primaryWa.X, -primaryWa.Y);
+            doc.PrimaryWorkArea = primaryWa;
+            doc.Version = 2;
+        }
+        if (doc.Version < 3)
+        {
+            var console = new LayoutProfile
+            {
+                Description = Desktop.Monitors.Describe(),
+                Updated = DateTime.Now,
+                PrimaryWorkArea = doc.PrimaryWorkArea,
+            };
+            foreach (var m in doc.Fences)
+                console.Fences[m.Id] = new FenceGeometry
+                {
+                    Bounds = m.Bounds, Monitor = m.Monitor, MonitorWorkArea = m.MonitorWorkArea, Dpi = m.Dpi
+                };
+            doc.Profiles["console"] = console;
+            doc.DefaultProfile ??= "console";
+            doc.Version = 3;
+        }
+
+        var alive = doc.Fences.Select(m => m.Id).ToHashSet();
+        foreach (var (_, profile) in doc.Profiles)
+            foreach (var id in profile.Fences.Keys.Where(id => !alive.Contains(id)).ToList())
+                profile.Fences.Remove(id);
+        return doc;
     }
 
     public void Save(LayoutDocument doc)

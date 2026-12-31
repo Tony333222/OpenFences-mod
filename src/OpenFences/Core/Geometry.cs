@@ -32,35 +32,61 @@ public readonly record struct RectF(float X, float Y, float W, float H)
 [Flags]
 public enum Edge { None = 0, Left = 1, Top = 2, Right = 4, Bottom = 8 }
 
-/// <summary>Magnetic snapping of fences to monitor work areas and to each other.</summary>
+/// <summary>Where a snapped rect ended up, and the screen coordinates of the alignment guides to show (null = no guide on that axis).</summary>
+public readonly record struct SnapResult(RectI Rect, int? GuideX = null, int? GuideY = null);
+
+/// <summary>Magnetic snapping of fences to monitor work areas, to each other, and to the layout grid.</summary>
 public static class Snapper
 {
-    /// <summary>Snaps a rect being moved (both axes, size preserved).</summary>
-    public static RectI SnapMove(RectI r, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap)
+    /// <summary>Snaps a rect being moved (both axes, size preserved); without a nearby edge it aligns to the grid.</summary>
+    public static SnapResult SnapMove(RectI r, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap, int grid = 0)
     {
-        int bestDx = Best(r, workAreas, others, threshold, gap, horizontal: true, Edge.Left | Edge.Right);
-        int bestDy = Best(r, workAreas, others, threshold, gap, horizontal: false, Edge.Top | Edge.Bottom);
-        return r.Offset(bestDx, bestDy);
+        var (dx, gx) = Best(r, workAreas, others, threshold, gap, horizontal: true, Edge.Left | Edge.Right);
+        var (dy, gy) = Best(r, workAreas, others, threshold, gap, horizontal: false, Edge.Top | Edge.Bottom);
+        if (gx is null && grid > 0) dx = GridNearest(r.X, grid) - r.X;
+        if (gy is null && grid > 0) dy = GridNearest(r.Y, grid) - r.Y;
+        return new SnapResult(r.Offset(dx, dy), gx, gy);
     }
 
     /// <summary>Snaps only the edges being dragged during a resize.</summary>
-    public static RectI SnapResize(RectI r, Edge edges, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap)
+    public static SnapResult SnapResize(RectI r, Edge edges, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap, int grid = 0)
     {
         int l = r.X, t = r.Y, rt = r.Right, b = r.Bottom;
-        if ((edges & Edge.Left) != 0) l += Best(r, workAreas, others, threshold, gap, true, Edge.Left);
-        if ((edges & Edge.Right) != 0) rt += Best(r, workAreas, others, threshold, gap, true, Edge.Right);
-        if ((edges & Edge.Top) != 0) t += Best(r, workAreas, others, threshold, gap, false, Edge.Top);
-        if ((edges & Edge.Bottom) != 0) b += Best(r, workAreas, others, threshold, gap, false, Edge.Bottom);
-        return RectI.FromLTRB(l, t, rt, b);
+        int? gx = null, gy = null;
+        if ((edges & Edge.Left) != 0)
+        {
+            var (d, g) = Best(r, workAreas, others, threshold, gap, true, Edge.Left);
+            l += d; if (g is not null) gx = g; else if (grid > 0) l = GridNearest(l, grid);
+        }
+        if ((edges & Edge.Right) != 0)
+        {
+            var (d, g) = Best(r, workAreas, others, threshold, gap, true, Edge.Right);
+            rt += d; if (g is not null) gx ??= g; else if (grid > 0) rt = GridNearest(rt, grid);
+        }
+        if ((edges & Edge.Top) != 0)
+        {
+            var (d, g) = Best(r, workAreas, others, threshold, gap, false, Edge.Top);
+            t += d; if (g is not null) gy = g; else if (grid > 0) t = GridNearest(t, grid);
+        }
+        if ((edges & Edge.Bottom) != 0)
+        {
+            var (d, g) = Best(r, workAreas, others, threshold, gap, false, Edge.Bottom);
+            b += d; if (g is not null) gy ??= g; else if (grid > 0) b = GridNearest(b, grid);
+        }
+        return new SnapResult(RectI.FromLTRB(l, t, rt, b), gx, gy);
     }
 
-    private static int Best(RectI r, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap, bool horizontal, Edge which)
+    private static int GridNearest(int value, int grid) => (int)MathF.Round(value / (float)grid) * grid;
+
+    /// <summary>Snaps one axis to a nearby work-area or fence edge; <c>Guide</c> is the screen coordinate of that edge.</summary>
+    private static (int Offset, int? Guide) Best(RectI r, IReadOnlyList<RectI> workAreas, IReadOnlyList<RectI> others, int threshold, int gap, bool horizontal, Edge which)
     {
         int best = 0, bestAbs = threshold + 1;
-        void Try(int from, int to)
+        int? guide = null;
+        void Try(int from, int to, int at)
         {
             int d = to - from, a = Math.Abs(d);
-            if (a < bestAbs) { bestAbs = a; best = d; }
+            if (a < bestAbs) { bestAbs = a; best = d; guide = at; }
         }
 
         int lo = horizontal ? r.X : r.Y, hi = horizontal ? r.Right : r.Bottom;
@@ -70,8 +96,8 @@ public static class Snapper
         foreach (var wa in workAreas)
         {
             int waLo = horizontal ? wa.X : wa.Y, waHi = horizontal ? wa.Right : wa.Bottom;
-            if (snapLo) Try(lo, waLo + gap);
-            if (snapHi) Try(hi, waHi - gap);
+            if (snapLo) Try(lo, waLo + gap, waLo);
+            if (snapHi) Try(hi, waHi - gap, waHi);
         }
 
         foreach (var o in others)
@@ -82,10 +108,10 @@ public static class Snapper
                 : r.X < o.Right + threshold && o.X < r.Right + threshold;
             if (!overlap) continue;
             int oLo = horizontal ? o.X : o.Y, oHi = horizontal ? o.Right : o.Bottom;
-            if (snapLo) { Try(lo, oHi + gap); Try(lo, oLo); }
-            if (snapHi) { Try(hi, oLo - gap); Try(hi, oHi); }
+            if (snapLo) { Try(lo, oHi + gap, oHi); Try(lo, oLo, oLo); }
+            if (snapHi) { Try(hi, oLo - gap, oLo); Try(hi, oHi, oHi); }
         }
-        return bestAbs <= threshold ? best : 0;
+        return bestAbs <= threshold ? (best, guide) : (0, null);
     }
 }
 

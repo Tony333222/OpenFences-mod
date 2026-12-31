@@ -42,6 +42,12 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     private string? _selectWhenShown;
     private (Theme Base, string? Color, Theme Mixed)? _theme;
 
+    /// <summary>上次被操作/鼠标经过的时间（毫秒计时），闲置自动卷起用。</summary>
+    public long LastUsed { get; private set; } = Environment.TickCount64;
+    public void Touch() => LastUsed = Environment.TickCount64;
+    /// <summary>正在拖动、菜单打开或鼠标停在里面：不该被自动卷起。</summary>
+    public bool InUse => _drag != Dragging.None || _menuOpen || _view.Hovered;
+
     public FenceModel Model { get; }
     /// <summary>In screen pixels, without the shadow, as if it were open.</summary>
     public RectI Body { get; private set; }
@@ -92,10 +98,15 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         CreateWindow();
     }
 
-    protected override void OnWindowDestroyed() => _mgr.OnFenceWindowLost(this);
+    protected override void OnWindowDestroyed()
+    {
+        _mgr.Guides.Hide();
+        _mgr.OnFenceWindowLost(this);
+    }
 
     public override void Dispose()
     {
+        _mgr.Guides.Hide();
         if (Hwnd != 0) Native.RevokeDragDrop(Hwnd);
         base.Dispose();
     }
@@ -105,13 +116,6 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         (Body, Dpi) = (body, dpi);
         Measure();
         MoveWindow();
-    }
-
-    /// <summary>Like <see cref="SetPlace"/>, but a pinned fence keeps its place and size.</summary>
-    public void SetPlaceIfAllowed(RectI body, uint dpi)
-    {
-        if (Model.Locked) return;
-        SetPlace(body, dpi);
     }
 
     /// <summary>To where <see cref="Body"/> is, as high as it is shown.</summary>
@@ -191,6 +195,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         bool reveal = _view.DropTarget || _drag is Dragging.Moving or Dragging.Resizing;
         (_view.Body, _view.ShownHeight, _view.Scroll) = (Body, ShownHeight, (int)MathF.Round(_scroll));
         (_view.Title, _view.IsPortal, _view.RolledUp, _view.Locked) = (Model.Title, Model.IsPortal, Model.RolledUp, Model.Locked);
+        _view.ShortcutArrows = Model.ShortcutArrows;
         (_view.Theme, _view.Opacity, _view.RestingOpacity) = (t.Mixed, reveal ? MathF.Max(resting, 0.35f) : resting, resting);
         _view.Message = Message();
         _mgr.Paint(_view, this);
@@ -212,19 +217,34 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         return goesOn || _scroll != _scrollTarget || _roll != _rollTarget;
     }
 
-    private void ToggleRollUp()
+    /// <summary>卷起或展开这块栅栏（全部卷起/展开也用它）。</summary>
+    public void SetRolled(bool rolled)
+    {
+        if (Model.RolledUp == rolled) return;
+        _peeking = false;
+        Model.RolledUp = rolled;
+        if (!rolled) Raise();
+        _rollTarget = rolled ? 1 : 0;
+        _mgr.ScheduleSave();
+        _mgr.Animate(this);
+    }
+
+    private void ToggleRollUp() => SetRolled(!Model.RolledUp);
+
+    /// <summary>切换布局方案后，让窗口的卷起状态跟随 Model（此时 Model 已被方案改好，不再写回保存）。</summary>
+    public void SyncRolled()
     {
         _peeking = false;
-        Model.RolledUp = !Model.RolledUp;
-        if (!Model.RolledUp) Raise();
-        _rollTarget = Model.RolledUp ? 1 : 0;
-        _mgr.ScheduleSave();
+        float target = Model.RolledUp ? 1 : 0;
+        if (MathF.Abs(_rollTarget - target) < 0.001f) return;
+        _rollTarget = target;
         _mgr.Animate(this);
     }
 
     /// <summary>A pinned fence keeps its place: it can't be moved or resized.</summary>
     private void ToggleLock()
     {
+        if (!Model.Locked) _mgr.CapturePlacement(this); // 锁定前先记下当前位置，之后它就是“固定的位置”
         Model.Locked = !Model.Locked;
         _mgr.ScheduleSave();
         Render();
@@ -278,6 +298,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
             case Native.WM_LBUTTONDBLCLK: OnDoubleClick(l); return 0;
             case Native.WM_RBUTTONUP: OnRightUp(l); return 0;
             case Native.WM_MOUSEWHEEL:
+                Touch();
                 if (((int)w & Native.MK_CONTROL) != 0) SetTransparency(Model.Transparency - _transparencyWheel.Add(Native.HiWord(w)) * 5); // up = more opaque
                 else ScrollBy(-Native.HiWord(w) / 120f * Metrics.Grid.CellH * 0.75f);
                 return 0;
@@ -336,6 +357,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     private void OnMouseMove(int keys, nint l)
     {
+        Touch();
         if ((keys & Native.MK_LBUTTON) == 0) EndDrag(); // it came up over a dialog, e.g. about the name that the click has ended
         if (!_view.Hovered)
         {
@@ -367,21 +389,34 @@ internal sealed unsafe partial class FenceWindow : Win32Window
             Raise();
         }
         var m = Metrics;
-        bool snap = !Native.KeyDown(Native.VK_MENU);
+        bool snap = !Native.KeyDown(Native.VK_MENU); // 按住 Alt：自由摆放，不吸附也不对齐网格
         var (areas, fences) = snap && _drag is Dragging.Moving or Dragging.Resizing ? _mgr.SnapTargets(this) : ([], []);
+        int? guideX = null, guideY = null;
         switch (_drag)
         {
             case Dragging.Moving:
                 var moved = _dragBody.Offset(dx, dy);
-                if (snap) moved = Snapper.SnapMove(moved with { H = ShownHeight }, areas, fences, m.Inset, m.Px(8)) with { H = Body.H };
+                if (snap)
+                {
+                    var s = Snapper.SnapMove(moved with { H = ShownHeight }, areas, fences, m.Inset, m.Px(8), m.Px(8));
+                    moved = s.Rect with { H = Body.H };
+                    (guideX, guideY) = (s.GuideX, s.GuideY);
+                }
+                ShowGuides(snap, guideX, guideY);
                 SetPlace(moved, Dpi);
                 break;
             case Dragging.Resizing:
                 int Side(Edge edge, int moved) => (_dragEdges & edge) != 0 ? moved : 0;
                 var r = RectI.FromLTRB(_dragBody.X + Side(Edge.Left, dx), _dragBody.Y + Side(Edge.Top, dy), _dragBody.Right + Side(Edge.Right, dx), _dragBody.Bottom + Side(Edge.Bottom, dy));
-                if (snap) r = Snapper.SnapResize(r, _dragEdges, areas, fences, m.Inset, m.Px(8));
+                if (snap)
+                {
+                    var s = Snapper.SnapResize(r, _dragEdges, areas, fences, m.Inset, m.Px(8), m.Px(8));
+                    r = s.Rect;
+                    (guideX, guideY) = (s.GuideX, s.GuideY);
+                }
                 if (r.W < m.MinWidth) r = r with { X = (_dragEdges & Edge.Left) != 0 ? r.Right - m.MinWidth : r.X, W = m.MinWidth };
                 if (r.H < m.MinHeight) r = r with { Y = (_dragEdges & Edge.Top) != 0 ? r.Bottom - m.MinHeight : r.Y, H = m.MinHeight };
+                ShowGuides(snap, guideX, guideY);
                 SetPlace(r, Dpi);
                 break;
             case Dragging.Thumb:
@@ -398,6 +433,13 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         return true;
     }
 
+    /// <summary>显示/隐藏对齐参考线（Alt 自由摆放时不显示）。</summary>
+    private void ShowGuides(bool snap, int? x, int? y)
+    {
+        if (!snap || (x is null && y is null)) { _mgr.Guides.Hide(); return; }
+        _mgr.Guides.Show(x, y, _mgr.Renderer.Theme.Accent.WithAlpha(0.85f).Pixel());
+    }
+
     /// <summary>How far the mouse is above (less than 0) or below the items.</summary>
     private int BandBeyond => _bandTo.Y - Body.Y is var y && y < Metrics.View.Y ? y - Metrics.View.Y : Math.Max(0, y - Metrics.View.Bottom);
 
@@ -411,6 +453,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     private void OnLeftDown(int keys, nint l)
     {
+        Touch();
         InlineEditor.Commit();
         Native.SetFocus(Hwnd);
         _dragFrom = ToScreen(l);
@@ -455,6 +498,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     {
         var was = _drag;
         _drag = Dragging.None;
+        _mgr.Guides.Hide();
         if (was != Dragging.None) Native.ReleaseCapture(); // comes back here through WM_CAPTURECHANGED
         if (was is Dragging.None or Dragging.Title or Dragging.Item) return;
         (_view.Band, _view.ThumbHeld) = (default, false);
@@ -465,6 +509,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     private void OnLeftUp(nint l)
     {
+        Touch();
         var (was, pressed, hit) = (_drag, _pressedItem, HitClient(l));
         EndDrag();
         if (was is Dragging.Item)
@@ -489,6 +534,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     private void OnRightUp(nint l)
     {
+        Touch();
         InlineEditor.Commit(); // can change what is where
         Native.SetFocus(Hwnd);
         var hit = HitClient(l);
@@ -515,6 +561,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     /// <param name="repeat">The key is being held down: that moves the focus on, but opens, pastes and undoes once.</param>
     private void OnKeyDown(int vk, bool repeat)
     {
+        Touch();
         bool moves = vk is Native.VK_LEFT or Native.VK_RIGHT or Native.VK_UP or Native.VK_DOWN or Native.VK_PRIOR or Native.VK_NEXT or Native.VK_TAB;
         if (repeat && !moves) return;
         // AltGr counts as Ctrl + Alt, and types letters.
@@ -562,6 +609,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     /// <summary>Typing selects the next item whose name starts with what was typed, like in Explorer.</summary>
     private void OnChar(char c)
     {
+        Touch();
         if (Native.KeyDown(Native.VK_CONTROL) && !Native.KeyDown(Native.VK_MENU)) return; // Ctrl+Space; AltGr types letters
         MoveFocus(_typeAhead.Next(c, Environment.TickCount64, Items.Select(i => i.DisplayName).ToList(), Selection.Focus), false, false);
     }

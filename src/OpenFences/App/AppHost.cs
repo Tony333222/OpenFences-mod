@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using OpenFences.Core;
 using OpenFences.Fences;
 using OpenFences.Interop;
 using OpenFences.Model;
@@ -14,6 +14,8 @@ namespace OpenFences.App;
 internal sealed unsafe class AppHost : Win32Window
 {
     private const uint WM_TRAY = Native.WM_APP + 2, WM_SHELLCHANGE = Native.WM_APP + 3;
+    /// <summary>桌面空白双击（由 DesktopDoubleClick 钩子投递）。</summary>
+    internal const uint WM_DESKTOP_DBLCLICK = Native.WM_APP + 4;
     private const int HotkeyShowFences = 0x0F10; // RegisterHotKey id, echoed back in WM_HOTKEY's wParam
     private const uint SPI_SETDESKWALLPAPER = 0x0014, WM_QUERYENDSESSION = 0x0011, WM_ENDSESSION = 0x0016;
     private const long ENDSESSION_CLOSEAPP = 0x1;
@@ -22,11 +24,10 @@ internal sealed unsafe class AppHost : Win32Window
     private FenceManager _mgr = null!;
     private nint _trayIcon;
 
-    public static int Run(string[] args)
+    public static int Run()
     {
         Native.SetProcessDpiAwarenessContext(Native.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         Native.OleInitialize(0);
-        if (args.Contains("--diagnose")) return Diagnostics.Run();
         var host = new AppHost();
         try
         {
@@ -112,6 +113,9 @@ internal sealed unsafe class AppHost : Win32Window
                 return 0;
             case Native.WM_TIMER:
                 _mgr.OnTimer((nuint)w);
+                return 0;
+            case WM_DESKTOP_DBLCLICK:
+                _mgr?.OnDesktopDoubleClick(l);
                 return 0;
             case WM_SHELLCHANGE:
                 _mgr.OnShellChange(ChangeWatcher.Decode(w, l));
@@ -224,12 +228,54 @@ internal sealed unsafe class AppHost : Win32Window
         if (_mgr.UndoLabel is { } undo) menu.Add(L.T("Undo: {0}", undo), _mgr.Undo, ready);
         return menu.Line()
             .Add(L.T("Show fences"), () => _mgr.SetFencesVisible(!_mgr.FencesVisible), ready, _mgr.FencesVisible, doc.ShowFencesHotkey)
+            .Add(L.T("Layout profiles"), ProfilesMenu(), enabled: ready)
+            .Add(L.T("Reset fence positions"), _mgr.ResetFencePositions, ready)
+            .Add(L.T("Quick tidy"), TidyMenu(), enabled: ready)
+            .Add(L.T("Desktop pages"), PagesMenu(), enabled: ready)
             .Add(L.T("Refresh desktop icons"), _mgr.RefreshAllIcons, ready)
             .Line()
-            .Add(L.T("Settings"), SettingsMenu(doc))
+            .Add(L.T("Settings"), ShowSettings, ready)
             .Note(L.T("OpenFences (tony333222修改版)"))
             .Line()
             .Add(L.T("Exit (icons stay where the fences were)"), () => Native.PostQuitMessage(0));
+    }
+
+    /// <summary>桌面分页：切到某一页或下一页。</summary>
+    private PopupMenu PagesMenu()
+    {
+        var menu = new PopupMenu();
+        foreach (int page in _mgr.Pages)
+        {
+            int p = page;
+            menu.Add(L.T("Page {0}", page + 1), () => _mgr.SwitchPage(p), check: page == _mgr.CurrentPage);
+        }
+        return menu.Line().Add(L.T("Next page"), _mgr.NextPage, _mgr.Pages.Count > 1);
+    }
+
+    /// <summary>一键整理：收纳桌面散落图标、全部卷起/展开、全部按方式排齐。</summary>
+    private PopupMenu TidyMenu()
+    {
+        bool ready = _mgr.WindowsBuilt;
+        bool allRolled = _mgr.AllFencesRolled;
+        return new PopupMenu()
+            .Add(L.T("Collect desktop icons"), _mgr.CollectDesktopNow, ready && _mgr.HasCollectRules)
+            .Add(allRolled ? L.T("Expand all fences") : L.T("Roll up all fences"), () => _mgr.SetAllRolled(!allRolled), ready)
+            .Line()
+            .Add(L.T("Sort all fences by name"), () => _mgr.SortAll(SortMode.Name), ready)
+            .Add(L.T("Sort all fences by type"), () => _mgr.SortAll(SortMode.Type), ready)
+            .Add(L.T("Sort all fences by date"), () => _mgr.SortAll(SortMode.Modified), ready);
+    }
+
+    /// <summary>布局方案：手动切换的快照（打勾的是当前方案）；可保存当前排布到当前方案、另存、删除。</summary>
+    private PopupMenu ProfilesMenu()
+    {
+        var menu = new PopupMenu();
+        foreach (var (key, profile) in _mgr.Profiles)
+            menu.Add(FenceManager.ProfileTitle(key, profile), () => _mgr.SwitchProfile(key), check: key == _mgr.CurrentProfileKey);
+        return menu.Line()
+            .Add(L.T("Save current arrangement to this profile"), _mgr.SaveArrangementForThisSession, _mgr.WindowsBuilt)
+            .Add(L.T("Save as new profile"), _mgr.SaveAsNewProfile)
+            .Add(L.T("Delete current profile"), _mgr.DeleteCurrentProfile, enabled: _mgr.Document.Profiles.Count > 1);
     }
 
     /// <summary>(Re)registers the global show/hide-fences hotkey from the current setting.</summary>
@@ -241,32 +287,23 @@ internal sealed unsafe class AppHost : Win32Window
             Log.Error($"Could not register the hotkey '{_mgr.Document.ShowFencesHotkey}' (maybe already in use).");
     }
 
-    private PopupMenu SettingsMenu(LayoutDocument doc)
-    {
-        // Language names stay in their own language, so a wrong choice can always be undone.
-        var languages = new PopupMenu();
-        foreach (var (name, language) in new[] { (L.T("Windows default"), null), ("English", "en"), ("简体中文", "zh-Hans") })
-            languages.Add(name, () => SetLanguage(language), check: doc.Language == language);
-        var menu = new PopupMenu();
-        if (!AppPaths.Sandbox)
-        {
-            bool want = !AutoStart.IsEnabled;
-            menu.Add(L.T("Start with Windows"), () => Task.Run(() => AutoStart.Set(want)), check: !want); // runs schtasks: never on the UI thread
-        }
-        return menu
-            .Add(L.T("Peek rolled-up fences on hover"), () => { doc.HoverPeek = !doc.HoverPeek; _mgr.ScheduleSave(); }, check: doc.HoverPeek)
-            .Add(L.T("Show fences shortcut…"), () => HotkeyDialog.Show(result =>
-            {
-                doc.ShowFencesHotkey = result;
-                _mgr.ScheduleSave();
-                ApplyShowFencesHotkey();
-            }))
-            .Add(L.T("Language"), languages)
-            .Line()
-            .Add(L.T("Open settings folder"), () => OpenWithShell(Path.GetDirectoryName(LayoutStore.DefaultPath)!));
-    }
+    private SettingsWindow? _settings;
 
-    private static void OpenWithShell(string target) => Process.Start(new ProcessStartInfo { FileName = target, UseShellExecute = true });
+    private void ShowSettings() => _settings = SettingsWindow.Show(_mgr, SetLanguage, _mgr.SetTheme, ShowHotkeyDialog);
+
+    private void ShowHotkeyDialog() => HotkeyDialog.Show(result =>
+    {
+        _mgr.Document.ShowFencesHotkey = result;
+        _mgr.ScheduleSave();
+        ApplyShowFencesHotkey();
+        _settings?.Refresh();
+    });
+
+    public override void Dispose()
+    {
+        _settings?.Dispose();
+        base.Dispose();
+    }
 
     private void SetLanguage(string? language)
     {

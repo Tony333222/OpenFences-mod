@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Collections.Concurrent;
 using OpenFences.Interop;
 using OpenFences.Shell;
 

@@ -1,6 +1,6 @@
+using OpenFences.Core;
 using System.Runtime.InteropServices;
 using OpenFences.App;
-using OpenFences.Core;
 using OpenFences.Interop;
 
 namespace OpenFences.Shell;

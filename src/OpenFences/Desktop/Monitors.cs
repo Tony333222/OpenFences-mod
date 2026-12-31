@@ -13,6 +13,35 @@ internal static unsafe class Monitors
     public static IReadOnlyList<MonitorDesc> All => s_all ??= Enumerate();
     public static MonitorDesc Primary => All.FirstOrDefault(m => m.Primary) ?? All[0];
 
+    /// <summary>
+    /// Which kind of session this is: "rdp" inside a remote desktop, "console" otherwise. The two have
+    /// different monitor setups and different coordinate spaces, so each keeps its own fence arrangement.
+    /// Deliberately coarse — a remote session with one monitor and one with two share an arrangement, and
+    /// a changed resolution is handled by re-anchoring rather than by a separate arrangement.
+    /// </summary>
+    public static string SessionKind => Native.GetSystemMetrics(Native.SM_REMOTESESSION) != 0 ? "rdp" : "console";
+
+    /// <summary>A short human-readable summary of the monitors, for showing the user which arrangement is which.</summary>
+    public static string Describe() =>
+        $"{All.Count} {(All.Count == 1 ? "monitor" : "monitors")}, {string.Join(" + ", All.Select(m => $"{m.WorkArea.W}×{m.WorkArea.H}@{m.Dpi}"))}";
+
+    /// <summary>
+    /// A stable key for the monitor setup: session kind, count, and for every monitor its resolution,
+    /// scaling, offset from the primary monitor and whether it is the primary one. Device names and
+    /// the absolute origin are left out, so it survives restarts and renumbered displays — a layout
+    /// profile remembers the displays it was made for by this key.
+    /// </summary>
+    public static string Signature()
+    {
+        var primary = Primary;
+        var monitors = All.OrderBy(m => m.Bounds.X - primary.Bounds.X).ThenBy(m => m.Bounds.Y - primary.Bounds.Y).ToList();
+        var parts = new List<string>(monitors.Count + 2) { SessionKind, FormattableString.Invariant($"{monitors.Count}") };
+        foreach (var m in monitors)
+            parts.Add(FormattableString.Invariant(
+                $"{m.Bounds.W}x{m.Bounds.H}@{m.Dpi}@{m.Bounds.X - primary.Bounds.X},{m.Bounds.Y - primary.Bounds.Y}{(m.Primary ? "*" : "")}"));
+        return string.Join("|", parts);
+    }
+
     /// <summary>A monitor, its resolution, its scaling or the taskbar changed.</summary>
     public static void Changed() => s_all = null;
 

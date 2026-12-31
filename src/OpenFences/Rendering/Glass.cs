@@ -1,6 +1,5 @@
-using System.Runtime.Intrinsics;
 using OpenFences.Core;
-
+using System.Runtime.Intrinsics;
 namespace OpenFences.Rendering;
 
 /// <summary>

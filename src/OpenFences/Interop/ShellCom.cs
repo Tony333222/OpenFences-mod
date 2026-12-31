@@ -182,16 +182,6 @@ internal partial interface IPersist
     void _GetClassID();
 }
 
-[GeneratedComInterface, Guid("0000010B-0000-0000-C000-000000000046")]
-internal unsafe partial interface IPersistFile : IPersist
-{
-    void _IsDirty();
-    [PreserveSig] int Load(char* pszFileName, uint dwMode);
-    [PreserveSig] int Save(char* pszFileName, int fRemember);
-    void _SaveCompleted();
-    void _GetCurFile();
-}
-
 [GeneratedComInterface, Guid("00000109-0000-0000-C000-000000000046")]
 internal partial interface IPersistStream : IPersist
 {
@@ -238,6 +228,16 @@ internal unsafe partial interface IFileOpenDialog
     [PreserveSig] int SetTitle(char* title);
     void _SetOkButtonLabel(); void _SetFileNameLabel();
     [PreserveSig] int GetResult(out nint item);
+}
+
+[GeneratedComInterface, Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
+internal unsafe partial interface IImageList
+{
+    // Add, ReplaceIcon, SetOverlayImage, Replace, AddMasked（只为保持 vtable 顺序）
+    void _Add(); void _ReplaceIcon(); void _SetOverlayImage(); void _Replace(); void _AddMasked();
+    [PreserveSig] int Draw(IMAGELISTDRAWPARAMS* pimldp);
+    void _Remove();
+    [PreserveSig] int GetIcon(int i, uint flags, out nint picon);
 }
 
 internal static class ShellGuids

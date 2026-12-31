@@ -1,9 +1,9 @@
+using Vortice;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using OpenFences.Core;
 using OpenFences.Interop;
-using Vortice;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
@@ -12,7 +12,6 @@ using D2DFactoryType = Vortice.Direct2D1.FactoryType;
 using DWFactoryType = Vortice.DirectWrite.FactoryType;
 using AlphaMode = Vortice.DCommon.AlphaMode;
 using RectI = OpenFences.Core.RectI;
-using Rect = Vortice.Mathematics.Rect;
 
 namespace OpenFences.Rendering;
 

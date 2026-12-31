@@ -1,7 +1,6 @@
 using OpenFences.App;
 using OpenFences.Core;
 using OpenFences.Interop;
-using OpenFences.Model;
 using OpenFences.Rendering;
 using OpenFences.Shell;
 
@@ -62,6 +61,7 @@ internal sealed partial class FenceWindow
             .Add(Model.RolledUp ? L.T("Expand") : L.T("Roll up"), ToggleRollUp)
             .Add(Model.Locked ? L.T("Unlock position") : L.T("Lock position"), ToggleLock)
             .Add(L.T("Appearance"), AppearanceMenu())
+            .Add(L.T("Page"), PageMenu())
             .Add(L.T("Sort by"), SortMenu());
         if (!Model.IsPortal) menu.Add(L.T("Collect new desktop items"), CollectMenu(), check: Model.Rule.IsActive);
         return menu.Line()
@@ -99,16 +99,33 @@ internal sealed partial class FenceWindow
             .Add(L.T("Transparency"), transparency)
             .Add(L.T("Color"), colors)
             .Add(L.T("Icon size"), sizes)
+            .Add(L.T("Show shortcut arrows"), () => Change(() => Model.ShortcutArrows = !Model.ShortcutArrows), check: Model.ShortcutArrows)
             .Line()
             .Add(L.T("Apply to all fences"), () => _mgr.ApplyLookToAll(Model));
     }
 
-    /// <summary>A normal fence is sorted once; a portal stays sorted.</summary>
+    /// <summary>桌面分页：把这栅栏放到哪一页（可新建一页）。</summary>
+    private PopupMenu PageMenu()
+    {
+        var menu = new PopupMenu();
+        foreach (int page in _mgr.Pages)
+        {
+            int p = page;
+            bool current = Model.Page == page;
+            menu.Add(current ? L.T("Page {0}", page + 1) : L.T("Move to page {0}", page + 1),
+                () => _mgr.MoveFenceToPage(this, p), check: current);
+        }
+        return menu.Line().Add(L.T("New page"), () => _mgr.MoveFenceToNewPage(this));
+    }
+
+    /// <summary>A normal fence is sorted once; a portal stays sorted. Free arrangement: the user drags the icons.</summary>
     private PopupMenu SortMenu()
     {
         var menu = new PopupMenu();
         foreach (var (name, mode) in new[] { (L.T("Name"), SortMode.Name), (L.T("Type"), SortMode.Type), (L.T("Date modified"), SortMode.Modified) })
             menu.Add(name, () => _mgr.SortBy(this, mode), check: Model.IsPortal && Model.Sort == mode);
+        menu.Line()
+            .Add(L.T("Free arrangement"), () => _mgr.SortBy(this, SortMode.Free), check: Model.Sort == SortMode.Free);
         return menu;
     }
 

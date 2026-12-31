@@ -31,6 +31,7 @@ internal sealed partial class FenceWindow : IDropHandler
     private DesktopDropForwarder? _folderDrop;
     private string? _folderDropDir;
     private bool _outsideIn; // the storage-folder target is currently entered
+    private bool _freeReorder; // 自由排列：本次拖入是本门户自己的项目，放下时重排顺序而不是搬动文件
 
     // ---- dragging items out ---------------------------------------------------------------------
 
@@ -104,6 +105,12 @@ internal sealed partial class FenceWindow : IDropHandler
         if (Model.IsPortal)
         {
             _dropKind = DropKind.Portal;
+            // 自由排列：把本门户的项目拖回门户内是重排顺序，不转发给文件夹目标，也不搬动文件。
+            if (Model.Sort == SortMode.Free && IsOwnDrop(keys))
+            {
+                _freeReorder = true;
+                return ShowDrop(keys, at, DropEffect.Move);
+            }
             // Over a subfolder icon inside the portal: the shell puts the file into that folder.
             string? dir = FolderPathAt(at);
             _folderDropDir = dir;
@@ -137,7 +144,9 @@ internal sealed partial class FenceWindow : IDropHandler
     }
 
     uint IDropHandler.DragOver(uint keys, POINT at, uint allowed) => ShowDrop(keys, at,
-        _dropKind == DropKind.None ? DropEffect.None : RouteTo(_dropData, keys, at, allowed, FolderPathAt(at)));
+        _dropKind == DropKind.None ? DropEffect.None
+            : _freeReorder ? DropEffect.Move // 自由排列重排：不转发给文件夹目标
+            : RouteTo(_dropData, keys, at, allowed, FolderPathAt(at)));
 
     /// <summary>The folder under the mouse, if the drop point is on a folder icon of this fence.</summary>
     private string? FolderPathAt(POINT at)
@@ -198,14 +207,16 @@ internal sealed partial class FenceWindow : IDropHandler
     private uint ShowDrop(uint keys, POINT at, uint effect)
     {
         // Items dropped back onto the portal folder they are in already: only Ctrl (make copies) means something.
-        if (_dropKind == DropKind.Portal && _folderDrop is null && IsOwnDrop(keys)) effect = DropEffect.None;
+        // 自由排列除外：拖回门户内是重排，要显示可放置。
+        if (_dropKind == DropKind.Portal && _folderDrop is null && IsOwnDrop(keys) && !_freeReorder) effect = DropEffect.None;
         int y = at.Y - Body.Y, near = Metrics.Px(20);
         if (y > Metrics.Title && y < Metrics.Title + near) ScrollBy(-Metrics.Px(12));
         else if (y > Math.Max(Metrics.Title, ShownHeight - near)) ScrollBy(Metrics.Px(12)); // not while it opens under the mouse
         var before = (_view.DropTarget, _view.InsertAt);
         _view.DropTarget = effect != DropEffect.None;
-        // a portal is always sorted; a drop onto a folder icon lands in that folder, not between items
-        _view.InsertAt = _view.DropTarget && !Model.IsPortal && _folderDrop is null ? InsertionIndex(at) : null;
+        // a portal is always sorted; a drop onto a folder icon lands in that folder, not between items.
+        // 自由排列的门户例外：显示插入位置标记。
+        _view.InsertAt = _view.DropTarget && (_freeReorder || (!Model.IsPortal && _folderDrop is null)) ? InsertionIndex(at) : null;
         if (before != (_view.DropTarget, _view.InsertAt)) Render();
         return effect;
     }
@@ -230,12 +241,21 @@ internal sealed partial class FenceWindow : IDropHandler
         (_portalDrop, _folderDrop, _folderDropDir, _dropData, _dropKind, _view.DropTarget, _view.InsertAt) =
             (null, null, null, 0, DropKind.None, false, null);
         _outsideIn = false;
+        _freeReorder = false;
         if (!_view.Hovered) ClosePeekSoon();
         Render();
     }
 
     uint IDropHandler.Drop(nint data, uint keys, POINT at, uint allowed)
     {
+        if (_freeReorder) // 自由排列：门户内重排，不搬动文件
+        {
+            int dropIndex = InsertionIndex(at);
+            var names = _dropNames;
+            EndDrop();
+            _mgr.ReorderPortal(this, names, dropIndex);
+            return DropEffect.Move;
+        }
         // The last DragOver may have been elsewhere: sync the target with the drop point.
         RouteTo(data, keys, at, allowed, FolderPathAt(at));
         var (kind, target, folder, index) = (_dropKind, _portalDrop, _folderDrop, InsertionIndex(at));

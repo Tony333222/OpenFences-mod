@@ -37,6 +37,8 @@ internal sealed class FolderPortal : IDisposable
     private IconLoader? _icons;
     private volatile bool _disposed;
     private volatile SortMode _sort;
+    /// <summary>自由排列时用户拖动决定的顺序（解析路径）；工作线程只读，故为不可变数组引用。</summary>
+    private volatile string[] _freeOrder = [];
 
     public string Folder { get; }
     public PortalState State { get; private set; }
@@ -57,11 +59,14 @@ internal sealed class FolderPortal : IDisposable
     /// <param name="isForbidden">Called on the worker thread (it may touch the disk).</param>
     /// <param name="changed">Called on the UI thread with the paths that disappeared since the last call, and those of files that changed.</param>
     /// <param name="storageFolders">Not listed if they are in this folder: they are only reached through their fences.</param>
+    /// <param name="freeOrder">自由排列（Sort = Free）时的初始用户顺序；其他排列方式忽略。</param>
     public FolderPortal(string folder, SortMode sort, SynchronizationContext ui, Func<string, bool> isForbidden,
-        Action<IReadOnlyList<string>, IReadOnlyList<string>> changed, IReadOnlyList<string>? storageFolders = null, int retryMs = RetryMs)
+        Action<IReadOnlyList<string>, IReadOnlyList<string>> changed, IReadOnlyList<string>? storageFolders = null, int retryMs = RetryMs,
+        IReadOnlyList<string>? freeOrder = null)
     {
         Folder = Path.TrimEndingDirectorySeparator(folder);
         _sort = sort;
+        _freeOrder = freeOrder is null ? [] : [.. freeOrder];
         _ui = ui;
         _isForbidden = isForbidden;
         _changed = changed;
@@ -87,6 +92,14 @@ internal sealed class FolderPortal : IDisposable
         Show(Sorted(_entries, mode));
         _changed([], []);
         if (TotalCount > Items.Count) RequestList(0); // the first 2000 are now other ones
+    }
+
+    /// <summary>自由排列：用户把项目拖到了这个新顺序，立即应用。</summary>
+    public void SetFreeOrder(IReadOnlyList<string> order)
+    {
+        _freeOrder = [.. order];
+        Show(Sorted(_entries, _sort));
+        _changed([], []);
     }
 
     /// <summary>
@@ -129,12 +142,28 @@ internal sealed class FolderPortal : IDisposable
         State = state;
         TotalCount = total;
         FolderPidl = folder ?? FolderPidl;
-        Show(sortedBy == _sort ? entries : Sorted(entries, _sort)); // the user may have re-sorted meanwhile
+        Show(_sort == SortMode.Free ? FreeSorted(entries) // 自由排列：顺序表为准，用户可能刚拖过
+            : sortedBy == _sort ? entries : Sorted(entries, _sort)); // the user may have re-sorted meanwhile
         _changed(gone.ToList(), stale.Where(p => !gone.Contains(p)).ToList());
     }
 
-    private static List<Entry> Sorted(IEnumerable<Entry> entries, SortMode mode) =>
-        ItemSorter.Sort(entries, e => e.Key, mode, foldersFirst: true);
+    private List<Entry> Sorted(IEnumerable<Entry> entries, SortMode mode) =>
+        mode == SortMode.Free ? FreeSorted(entries.ToList()) : ItemSorter.Sort(entries, e => e.Key, mode, foldersFirst: true);
+
+    /// <summary>自由排列：用户摆好的项目按拖动后的顺序在前，之后到的新项目按名称排在后面。</summary>
+    private List<Entry> FreeSorted(List<Entry> entries)
+    {
+        var byName = ItemSorter.Sort(entries, e => e.Key, SortMode.Name, foldersFirst: false);
+        var order = _freeOrder;
+        if (order.Length == 0) return byName;
+        var byPath = new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in byName) byPath[e.Item.ParsingName] = e;
+        var result = new List<Entry>(byName.Count);
+        foreach (var path in order)
+            if (byPath.TryGetValue(path, out var e)) { result.Add(e); byPath.Remove(path); }
+        result.AddRange(byPath.Values); // 不在顺序表里的（新到的）：按名称跟在后面
+        return result;
+    }
 
     // ---- worker thread ------------------------------------------------------------------------
 
@@ -330,7 +359,19 @@ internal sealed class FolderPortal : IDisposable
             _capLogged = true;
             Log.Info($"Folder portal: {Folder} has {total} items; showing the first {MaxItems}.");
         }
-        return ItemSorter.Sort(found, e => e.Key, _sort, foldersFirst: true).Take(MaxItems).ToList();
+        var capped = _sort == SortMode.Free ? FreeFirst(found) : ItemSorter.Sort(found, e => e.Key, _sort, foldersFirst: true);
+        return capped.Take(MaxItems).ToList();
+    }
+
+    /// <summary>自由排列在 <see cref="List"/> 上限截断时的排序：摆好的在前，其余按名称。</summary>
+    private List<(string Path, ItemSortKey Key, long Length)> FreeFirst(List<(string Path, ItemSortKey Key, long Length)> found)
+    {
+        var byName = ItemSorter.Sort(found, e => e.Key, SortMode.Name, foldersFirst: false);
+        var order = _freeOrder;
+        if (order.Length == 0) return byName;
+        var rank = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < order.Length; i++) rank[order[i]] = i;
+        return byName.OrderBy(f => rank.TryGetValue(f.Path, out int r) ? r : int.MaxValue).ToList(); // 稳定排序：未摆过的保持名称序
     }
 
     // ---- change notifications -----------------------------------------------------------------
@@ -445,7 +486,7 @@ internal sealed class RecentIcons
     public const int Minimum = 100;
     private const int Screens = 4;
 
-    private readonly Dictionary<(string Path, int Size), long> _drawn = [];
+    private readonly Dictionary<(string Path, int Size, bool Arrows), long> _drawn = [];
     private long _frame;
     private int _onScreen, _counting;
 
@@ -456,17 +497,17 @@ internal sealed class RecentIcons
         _frame++;
     }
 
-    public void Touch((string Path, int Size) icon)
+    public void Touch((string Path, int Size, bool Arrows) icon)
     {
         if (!_drawn.TryGetValue(icon, out long last) || last != _frame) _counting++;
         _drawn[icon] = _frame;
     }
 
     /// <summary>False once the icon has been given up: a late result isn't wanted any more.</summary>
-    public bool Contains((string Path, int Size) icon) => _drawn.ContainsKey(icon);
+    public bool Contains((string Path, int Size, bool Arrows) icon) => _drawn.ContainsKey(icon);
 
     /// <summary>The icons to free now; empty most of the time.</summary>
-    public List<(string Path, int Size)> TakeOldest()
+    public List<(string Path, int Size, bool Arrows)> TakeOldest()
     {
         int limit = Math.Max(Minimum, Screens * Math.Max(_onScreen, _counting));
         if (_drawn.Count <= limit) return [];

@@ -77,6 +77,24 @@ internal sealed class Collecting(Workspace space, ShortcutUpdates shortcuts, Fun
         return desktop.Where(p => AutoCollector.BestRule(p, Directory.Exists(p), rules) >= 0 && !AutoCollector.HasPartialSibling(p, desktop)).ToList();
     }
 
+    /// <summary>Desktop items already there that some fence's rule wants, grouped by the fence whose rule fits best.</summary>
+    public List<(FenceModel Fence, List<string> Names)> MatchingAll(IReadOnlyList<FenceModel> fences)
+    {
+        var rules = fences.Select(m => m.Rule).ToArray();
+        var desktop = Unfenced().ToList();
+        var groups = new Dictionary<FenceModel, List<string>>();
+        foreach (var path in desktop)
+        {
+            if (AutoCollector.HasPartialSibling(path, desktop)) continue;
+            int best = AutoCollector.BestRule(path, Directory.Exists(path), rules);
+            if (best < 0) continue;
+            var fence = fences[best];
+            if (!groups.TryGetValue(fence, out var names)) groups[fence] = names = [];
+            names.Add(path);
+        }
+        return groups.Select(g => (g.Key, g.Value)).ToList();
+    }
+
     /// <summary>The user's Desktop folder and the Public Desktop.</summary>
     public List<string> Folders()
     {

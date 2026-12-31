@@ -11,7 +11,7 @@ internal static class Program
         {
             if (args is not ([] or ["--restore-storage"]) || !SandboxGuard.Prepare()) return SandboxGuard.RefusedExitCode;
         }
-        if (args.Contains("--diagnose")) return AppHost.Run(args); // read-only, so it may run next to a live instance
+        if (args.Contains("--diagnose")) return Diagnostics.Run(); // read-only, so it may run next to a live instance
         if (args.Contains("--restore-storage"))
         {
             // Safety net (RunOnce after a sign-out that left files in storage): give a starting
@@ -24,6 +24,6 @@ internal static class Program
         using var single = new Mutex(true, SandboxGuard.MutexName, out bool first);
         if (!first) return 0;
         StartupPrefetch.Begin();
-        return AppHost.Run(args);
+        return AppHost.Run();
     }
 }

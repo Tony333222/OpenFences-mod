@@ -1,232 +1,281 @@
 <div align="center">
 
-<img src="docs/images/icon.png" width="96" height="96" alt="OpenFences logo">
+<img src="docs/images/icon.png" width="96" height="96" alt="OpenFences 图标">
 
 # OpenFences
 
-**Native, open-source desktop icon organizer for Windows 10 and 11.**<br>
-Group your desktop into translucent Fluent fences that roll up, scroll, snap together and stay out of your way.
+**开源、原生的 Windows 10 / 11 桌面图标整理工具。**<br>
+把桌面图标收进半透明的 Fluent 风格栅栏（fence）：可卷起、可滚动、可吸附排列，平时不打扰你。
 
-[![CI](https://github.com/amemiya02/OpenFences/actions/workflows/ci.yml/badge.svg)](https://github.com/amemiya02/OpenFences/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/amemiya02/OpenFences?label=release&color=0078d4)](https://github.com/amemiya02/OpenFences/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/amemiya02/OpenFences/total?color=0078d4)](https://github.com/amemiya02/OpenFences/releases)
-[![License: MIT](https://img.shields.io/github/license/amemiya02/OpenFences?color=green)](LICENSE)
+> **原作者 / Original author：** [amemiya02](https://github.com/amemiya02)（[amemiya02/OpenFences](https://github.com/amemiya02/OpenFences)）
+> **本修改版 / This fork：** [tony333222](https://github.com/tony333222)（[tony333222/OpenFences-mod](https://github.com/tony333222/OpenFences-mod)）
+
+[![CI](https://github.com/tony333222/OpenFences-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/tony333222/OpenFences-mod/actions/workflows/ci.yml)
+[![最新版本](https://img.shields.io/github/v/release/tony333222/OpenFences-mod?label=release&color=0078d4)](https://github.com/tony333222/OpenFences-mod/releases/latest)
+[![下载量](https://img.shields.io/github/downloads/tony333222/OpenFences-mod/total?color=0078d4)](https://github.com/tony333222/OpenFences-mod/releases)
+[![许可证：MIT](https://img.shields.io/github/license/tony333222/OpenFences-mod?color=green)](LICENSE)
 <br>
 ![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4)
 ![.NET 11 NativeAOT](https://img.shields.io/badge/.NET%2011-NativeAOT-512bd4?logo=dotnet&logoColor=white)
-![No admin rights](https://img.shields.io/badge/admin%20rights-not%20needed-brightgreen)
+![无需管理员权限](https://img.shields.io/badge/admin%20rights-not%20needed-brightgreen)
 
-[**Download**](https://github.com/amemiya02/OpenFences/releases/latest) ·
-[Features](#features) ·
-[Usage](#usage) ·
-[FAQ](#faq) ·
-[Build](#build-from-source) ·
-[简体中文](README.zh-CN.md)
+[**下载**](https://github.com/tony333222/OpenFences-mod/releases/latest) ·
+[功能](#功能) ·
+[使用方法](#使用方法) ·
+[常见问题](#常见问题) ·
+[从源码构建](#从源码构建)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshot-dark.png">
-  <img src="docs/images/screenshot-light.png" width="720" alt="Four fences on the desktop: Apps, Projects, Work, and a rolled-up Games fence, in Windows 11 light theme">
+  <img src="docs/images/screenshot-light.png" width="720" alt="桌面上的四个栅栏：Apps、Projects、Work，以及卷起的 Games，Windows 11 浅色主题">
 </picture>
 
 </div>
 
-## Features
+## 功能
 
-**Fences that feel built into Windows**
-- Translucent Fluent acrylic, rounded corners and your accent color, in light and dark themes.
-- Roll a fence up to its title bar; hover a rolled-up fence to peek inside (tray → *Settings* →
-  *Peek rolled-up fences on hover*, on by default), and drag files over it to open it.
-- Fences snap to screen edges and dock to each other. Hold <kbd>Alt</kbd> to place freely.
-- Transparency per fence, from solid to just icons and labels (<kbd>Ctrl</kbd> + mouse wheel).
-- Icon size and colour per fence, sort by name, type or date modified, smooth scrolling for long
-  fences.
-- English and Simplified Chinese UI. It follows the Windows language; tray → *Settings* → *Language*
-  switches it.
-- Remembers each fence's monitor and edge across docking, resolution and DPI changes.
+**像 Windows 自带的一样**
+- 半透明 Fluent 亚克力效果、圆角，跟随系统强调色，支持浅色和深色主题（主题也可在 设置 → 常规 中固定）。
+- 栅栏可以卷起，只留标题栏；鼠标停在卷起的栅栏上会临时展开（托盘 → **设置** → **常规** →
+  **悬停时临时展开卷起的栅栏**，默认开启），拖着文件经过也会展开；闲置的栅栏还可按时间自动卷起。
+- 栅栏会吸附屏幕边缘、并排对齐；拖动/缩放时显示对齐参考线，其余位置按网格吸附；按住 <kbd>Alt</kbd> 可自由摆放。
+- 每个栅栏可单独调透明度，从不透明到只显示图标和文字（<kbd>Ctrl</kbd> + 鼠标滚轮）。
+- 每个栅栏可单独设置图标大小和颜色、是否显示系统快捷方式箭头，可按名称、类型或修改日期排序，内容多时平滑滚动。
+- 界面支持简体中文和英文，默认跟随 Windows，可在 设置 → **常规** → **语言** 中切换。
+- 记住每个栅栏所在的显示器和贴靠的边，插拔显示器、改分辨率或缩放后位置依然正确；多套排布方案作为可手动切换的快照保存。
 
-**Folder portals and auto-collect**
-- A folder portal is a fence that shows any folder, live. The files stay in that folder.
-- A fence can collect new desktop items by kind or by name. It is off until you turn it on.
+**文件夹栅栏和自动收纳**
+- 文件夹栅栏实时显示任意一个文件夹的内容，文件仍然留在原文件夹里。
+- 栅栏可以按类型或名称自动收纳新出现的桌面项目。默认关闭。
+- 托盘 → **一键整理** 可一次收纳桌面散落图标、卷起/展开全部栅栏、按名称/类型/日期排齐全部栅栏。
+- 托盘 → **桌面分页** 支持多页栅栏：每页有各自的栅栏排布，一页只显示当前页的栅栏。
 
-**Your real files, the real Explorer**
-- The genuine Explorer context menu, drag and drop in and out, rename with <kbd>F2</kbd>,
-  <kbd>Del</kbd> to the Recycle Bin, <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>/<kbd>A</kbd>,
-  a selection rectangle, keyboard navigation, type-to-select, and thumbnails.
-- <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes moving items into, out of and between fences, sorting, and even
-  removing a whole fence.
-- Fenced files never flash on the desktop, not even after a refresh (<kbd>F5</kbd>) or
-  *Auto arrange*: they are kept in a storage folder while OpenFences runs. The few items that
-  can't be moved are the exception ([details](#where-are-my-files-while-openfences-runs)).
-- Exit OpenFences and your desktop is a normal desktop again, with the icons laid out where the
-  fences were.
+**用的是你真实的文件和真正的资源管理器**
+- 原生的资源管理器右键菜单，支持拖进拖出、<kbd>F2</kbd> 重命名、<kbd>Del</kbd> 删除到回收站、
+  <kbd>Ctrl</kbd>+<kbd>C</kbd>/<kbd>X</kbd>/<kbd>V</kbd>/<kbd>A</kbd>、框选、键盘导航、输入名称快速定位和缩略图。
+- <kbd>Ctrl</kbd>+<kbd>Z</kbd> 可以撤销：把项目移入、移出栅栏或在栅栏之间移动，排序，甚至删除整个栅栏。
+- 收进栅栏的文件不会在桌面上闪现，刷新（<kbd>F5</kbd>）或"自动排列"之后也不会：
+  OpenFences 运行时，这些文件放在收纳文件夹里。少数无法移动的项目除外（[详见常见问题](#openfences-运行时我的文件在哪里)）。
+- 退出 OpenFences 后桌面恢复正常，图标按原来栅栏的位置排好。
 
-**Light and fast**
-- A single 10 MB native executable. No .NET installation, no admin rights, no injection into
-  Explorer.
-- Fences are complete about 0.3 s after a [warm start](#performance) and use practically no CPU while
-  idle.
-- Starts right when you sign in, not at the end of Windows' startup queue.
-- Checks GitHub Releases for updates and verifies every download against its SHA-256 checksum.
+**轻量、快速**
+- 单个约 10 MB 的原生可执行文件。不需要安装 .NET，不需要管理员权限，不向资源管理器注入任何东西。
+- [热启动](#性能)约 0.3 秒栅栏就完整显示，空闲时几乎不占 CPU。
+- 一登录就启动，不用排在 Windows 启动队列的末尾。
+- 本修改版不包含自动更新检查（已移除旧版残留的更新代码），更新请手动从 GitHub Releases 下载。
 
-## Install
+## 本修改版的改进（tony333222 修改版）
 
-1. Download `OpenFences-<version>-win-x64.zip` from the
-   [latest release](https://github.com/amemiya02/OpenFences/releases/latest).
-2. Unzip it anywhere, for example `%LOCALAPPDATA%\Programs\OpenFences`, and run `OpenFences.exe`.
-3. Optional: tray icon → **Settings** → **Start with Windows**. This registers a sign-in task for your account.
+**多显示器与远程桌面**
+- 修复重启后原本固定在主屏的栅栏跑到副屏的问题：栅栏按保存时的主屏/副屏身份与方位恢复，不再只依赖重启后可能重排的 `\\.\DISPLAYn` 设备名。
+- 远程桌面/显示器拓扑变化后按新拓扑重新锚定排布；自动排布后统一去重叠（锁定的栅栏优先留在原位，其余让开；空间不够时网格重排）。
+- 启动后延迟复查一次显示器拓扑，兜底开机早期只识别到一块屏的情况。
+
+**布局方案（快照）**
+- 多套布局方案（托盘 → **布局方案**，或 设置 → **布局方案**）：手动切换回某套方案上次保存的状态（栅栏位置、大小、所在页、卷起状态）、**保存当前排布到此方案**、**另存为新方案**、**删除当前方案**。
+- 方案只在显式保存时更新：移动/新建栅栏不会自动改写方案；切换方案不依赖显示器组合匹配，显示器变化时只按新拓扑重新锚定。
+- 旧版按 `console`/`rdp` 分开的排布自动迁移为普通方案。
+
+**外观与图标**
+- 新增 **显示快捷方式图标箭头**（默认开启，每个栅栏独立，在栅栏右键 → **外观** 中切换；**应用到所有栅栏** 可同步）：使用系统自带的快捷方式箭头（按图标尺寸从系统图像列表提取，不重绘），叠加在图标左下角；关闭时保持原样无箭头。
+- 图标内存缓存与磁盘缓存按“尺寸 + 箭头开关”区分，渲染仍是预合成位图，不增加逐帧开销。
+- **设置 → 外观** 可设置新栅栏的箭头默认值，并一键应用到所有现有栅栏。
+
+**拖动体验**
+- 拖动/缩放栅栏时，靠近屏幕工作区边缘或其他栅栏会显示全屏对齐参考线（竖向/横向）。
+- 未靠近边缘时自动对齐 8 逻辑像素网格（随 DPI 缩放）；缩放时对齐被拖的边。
+- 按住 **Alt** 拖动/缩放可完全自由摆放，同时隐藏参考线。
+
+**一键整理**
+- 托盘 → **一键整理**：
+  - **收纳桌面图标**：把桌面散落、且匹配任意栅栏规则的图标一次性收进规则最合适的栅栏（名称模式优先于类型；忽略未完成下载；同名冲突逐个询问；整次操作可一条撤销）。
+  - **卷起全部栅栏 / 展开全部栅栏**：按当前状态动态显示。
+  - **全部按名称 / 类型 / 修改日期排齐**：一次整理所有栅栏并保存。
+
+**统一设置窗口**
+- 托盘 → **设置** 打开统一面板，分为 **常规 / 外观 / 自动收纳 / 布局方案** 四页，改动即时生效并自动保存：
+  - 常规：开机启动、悬停展开卷起的栅栏、双击桌面空白隐藏所有图标、闲置自动卷起栅栏（关闭 / 10 / 30 / 60 分钟，默认 30 分钟）、显示栅栏快捷键、语言（跟随 Windows / English / 简体中文）、主题（跟随 Windows / 浅色 / 深色）、打开设置文件夹。
+  - 外观：新栅栏快捷方式箭头默认值、一键应用到所有栅栏。
+  - 自动收纳：暂停/恢复自动收纳（重启后保持，手动收纳仍可用）、收纳桌面图标按钮、每个栅栏的规则摘要。
+  - 布局方案：当前显示器信息、方案列表切换、保存当前排布到此方案、另存为新方案、删除当前方案。
+
+**桌面手势与分页**
+- **双击桌面空白隐藏/恢复所有图标**（默认开启，可在 设置 → 常规 关闭）：隐藏全部栅栏和 Explorer 桌面图标；再次双击空白、托盘 **显示栅栏** 或全局热键均可恢复。双击栅栏、图标或其它窗口不会触发。
+- **桌面分页（多页栅栏）**：托盘 → **桌面分页** 切换页面/下一页；栅栏右键 → **页** 可把栅栏移到指定页或新建页。切页只显示当前页栅栏，不同页可各自重叠排布；删除/移空当前页会自动切到有栅栏的页。
+- **闲置自动卷起**：超过设定时间未操作（鼠标经过、点击、拖动、滚轮、键盘都会重新计时）的当前页栅栏自动卷起；拖动中、菜单打开或鼠标停在栅栏上时不卷起；卷起后仍可悬停临时展开。
+
+**代码清理**
+- 移除未使用的 `Updater.cs` 残留、未使用的 COM 接口 `IPersistFile` 及若干未使用的 using/别名。
+
+## 安装
+
+1. 从[最新版本](https://github.com/tony333222/OpenFences-mod/releases/latest)下载
+   `OpenFences-<版本号>-win-x64.zip`。
+2. 解压到任意位置（例如 `%LOCALAPPDATA%\Programs\OpenFences`），运行 `OpenFences.exe`。
+3. 可选：托盘图标 → **设置** → **常规** → **开机启动**。这会为你的账户注册一个登录时运行的计划任务。
 
 > [!NOTE]
-> The build is not code-signed yet, so SmartScreen may warn on first run. Every release ships a
-> `.sha256` file; check it with `Get-FileHash OpenFences-<version>-win-x64.zip`.
+> 程序暂未进行代码签名，首次运行时 SmartScreen 可能会提示。每个版本都附带 `.sha256` 文件，
+> 可以用 `Get-FileHash OpenFences-<版本号>-win-x64.zip` 校验。
 
-**Requirements:** Windows 10 version 2004 or later, or Windows 11, on x64.
+**系统要求：** Windows 10 2004 及以上版本，或 Windows 11（x64）。
 
-## Usage
+## 使用方法
 
-| To… | Do this |
+| 想要… | 操作 |
 |---|---|
-| Create a fence | Tray icon → **New fence**, or ⋯ → **New fence** on any fence |
-| Add items | Drag desktop icons into a fence. Files dragged from folders or apps go straight into the fence |
-| Take items out | Drag them onto the desktop, or right-click → **Remove from fence** |
-| Show a folder | Tray icon or ⋯ → **New folder portal…**. A portal's ⋯ menu has **Open folder** and **Change folder…** |
-| Collect new items | ⋯ → **Collect new desktop items**: tick kinds, or set a **Name pattern…** such as `*.pdf; invoice`. **Collect matching items now** takes the existing ones |
-| Move / resize | Drag the title bar; drag an edge to resize. An empty fence can be dragged anywhere |
-| Roll up | Double-click the title, or click the chevron. Hover to peek |
-| Rename | <kbd>F2</kbd> renames the selected item, or the fence if none is selected (also ⋯ → **Rename fence**) |
-| Undo | <kbd>Ctrl</kbd>+<kbd>Z</kbd>, or **Undo: …** in the ⋯ or tray menu, which says what it takes back |
-| Transparency | <kbd>Ctrl</kbd> + mouse wheel over a fence, or ⋯ → **Appearance** → **Transparency** |
-| Color, icon size | ⋯ → **Appearance**. **Apply to all fences** gives every fence the same look |
-| Sort | ⋯ → **Sort by** → **Name**, **Type** or **Date modified**. A portal stays sorted; other fences are sorted once |
-| Open | Double-click or <kbd>Enter</kbd> |
-| Select | Drag a rectangle from an empty spot, or <kbd>Ctrl</kbd>/<kbd>Shift</kbd> + click. Keys: arrows, <kbd>Home</kbd>/<kbd>End</kbd>, <kbd>PgUp</kbd>/<kbd>PgDn</kbd>, <kbd>Ctrl</kbd>+<kbd>A</kbd>, or type a name |
-| Go to the next fence | <kbd>Tab</kbd>; back with <kbd>Shift</kbd>+<kbd>Tab</kbd> |
-| Change language | Tray icon → **Settings** → **Language** |
-| Quit | Tray icon → **Exit (icons stay where the fences were)**. Fenced files return to the desktop |
+| 新建栅栏 | 托盘图标 → **新建栅栏**，或任意栅栏的 ⋯ → **新建栅栏** |
+| 收纳项目 | 把桌面图标拖进栅栏。从文件夹或其他程序拖来的文件会直接进入栅栏 |
+| 拿出项目 | 拖到桌面上，或右键 → **从栅栏中移出** |
+| 显示某个文件夹 | 托盘图标或 ⋯ → **新建文件夹栅栏…**。文件夹栅栏的 ⋯ 菜单里有 **打开文件夹** 和 **更改文件夹…** |
+| 自动收纳 | ⋯ → **自动收纳新的桌面项目**：勾选类型，或设置 **按名称匹配…**（如 `*.pdf; 发票`）。**立即收纳匹配的项目** 处理桌面上已有的项目，托盘 → **一键整理** → **收纳桌面图标** 可一次按规则收纳所有桌面散落图标 |
+| 一键整理 | 托盘 → **一键整理**：收纳桌面图标、卷起全部栅栏 / 展开全部栅栏、全部按名称 / 类型 / 修改日期排齐 |
+| 布局方案 | 托盘 → **布局方案**（或 设置 → **布局方案**）：切换方案快照、保存当前排布到此方案、另存为新方案、删除当前方案 |
+| 桌面分页 | 托盘 → **桌面分页** 切换页面/下一页；栅栏右键 → **页** 把该栅栏移到某页或新建页 |
+| 快捷方式箭头 | 栅栏右键 → **外观** → **显示快捷方式图标箭头**（每栅栏独立，默认开启）；设置 → **外观** 可设新栅栏默认值并应用到全部 |
+| 隐藏所有图标 | 双击桌面空白隐藏全部栅栏和桌面图标；再双击空白、托盘 **显示栅栏** 或全局热键恢复（可在 设置 → 常规 关闭） |
+| 自动卷起 | 设置 → 常规 → **闲置自动卷起栅栏**（关闭 / 10 / 30 / 60 分钟，默认 30 分钟） |
+| 移动 / 调整大小 | 拖动标题栏移动，拖动边缘调整大小。靠近边缘或其它栅栏有对齐参考线，其余按网格吸附，按住 <kbd>Alt</kbd> 自由摆放。空栅栏可以从任意位置拖动 |
+| 卷起 | 双击标题，或点击标题栏上的箭头按钮。鼠标悬停可临时展开 |
+| 重命名 | <kbd>F2</kbd> 重命名选中的项目；没有选中项目时重命名栅栏（也可用 ⋯ → **重命名栅栏**） |
+| 撤销 | <kbd>Ctrl</kbd>+<kbd>Z</kbd>，或 ⋯ 菜单、托盘菜单中的 **撤销：…**，菜单会写明撤销的是哪一步 |
+| 透明度 | 在栅栏上按住 <kbd>Ctrl</kbd> 滚动鼠标滚轮，或 ⋯ → **外观** → **透明度** |
+| 颜色、图标大小 | ⋯ → **外观**（含快捷方式箭头开关）。**应用到所有栅栏** 可让所有栅栏外观一致 |
+| 排序 | ⋯ → **排序方式** → **名称**、**类型** 或 **修改日期**。文件夹栅栏会一直保持该顺序，普通栅栏只排一次 |
+| 打开 | 双击或 <kbd>Enter</kbd> |
+| 选择 | 从空白处拖出选框，或 <kbd>Ctrl</kbd>/<kbd>Shift</kbd> + 单击。键盘：方向键、<kbd>Home</kbd>/<kbd>End</kbd>、<kbd>PgUp</kbd>/<kbd>PgDn</kbd>、<kbd>Ctrl</kbd>+<kbd>A</kbd>，或直接输入名称 |
+| 切换到下一个栅栏 | <kbd>Tab</kbd>，按 <kbd>Shift</kbd>+<kbd>Tab</kbd> 返回上一个 |
+| 切换语言 | 托盘图标 → **设置** → **常规** → **语言** |
+| 设置 | 托盘图标 → **设置** 打开统一设置窗口（常规 / 外观 / 自动收纳 / 布局方案） |
+| 退出 | 托盘图标 → **退出（图标停留在原栅栏位置）**。收纳的文件会回到桌面 |
 
-Settings and layout live in `%LOCALAPPDATA%\OpenFences`. Tray → **Settings** →
-**Open settings folder** opens it.
+设置和布局保存在 `%LOCALAPPDATA%\OpenFences`，托盘 → **设置** → **常规** → **打开设置文件夹** 可直接打开。
 
 <details>
-<summary><b>Command line</b></summary>
+<summary><b>命令行参数</b></summary>
 
-| Option | What it does |
+| 参数 | 作用 |
 |---|---|
-| `--diagnose` | Read-only health report, written to `diagnose.txt` in the settings folder |
-| `--restore-storage` | Moves every stored file back to the desktop without starting the UI. Does nothing while OpenFences is running |
+| `--diagnose` | 只读的健康检查报告，写入设置文件夹中的 `diagnose.txt` |
+| `--restore-storage` | 不启动界面，把收纳文件夹里的所有文件移回桌面。OpenFences 正在运行时不做任何事 |
 
 </details>
 
-## FAQ
+## 常见问题
 
-### Where are my files while OpenFences runs?
+### OpenFences 运行时，我的文件在哪里？
 
-In `%USERPROFILE%\OpenFences Storage`. Explorer shows everything in your Desktop folder, so the
-only way to keep a fenced file from ever flashing onto the desktop is to keep it somewhere else.
+在 `%USERPROFILE%\OpenFences Storage`。资源管理器会显示桌面文件夹里的所有东西，所以要让收进
+栅栏的文件永远不在桌面上闪现，唯一的办法是让它暂时不在桌面文件夹里。
 
-- The storage folder is on the same drive as your Desktop, so a move is a rename: nothing is copied.
-- A file is never overwritten. A name clash becomes `name (2)`.
-- Taking an item out of a fence, removing a fence, or exiting OpenFences moves the files back.
-- After a crash or power loss, the files stay safe in that folder and OpenFences picks them up on
-  the next start.
-- If the Desktop is synced by OneDrive or lives on another drive, the storage folder is a hidden
-  `.OpenFences` folder inside the Desktop instead.
+- 收纳文件夹和桌面在同一个盘上，移动只是改路径，不会复制文件。
+- 绝不覆盖同名文件，遇到重名会改成"名字 (2)"。
+- 把项目拿出栅栏、删除栅栏或退出 OpenFences，文件都会移回桌面。
+- 程序崩溃或断电后，文件安全地留在收纳文件夹里，下次启动时自动接上。
+- 如果桌面由 OneDrive 同步或位于其他盘，收纳文件夹会改为桌面里一个隐藏的 `.OpenFences` 文件夹。
 
-A few items can't be moved and are hidden off-screen instead: shortcuts on the Public Desktop
-(`C:\Users\Public\Desktop`, which needs admin rights), This PC / Recycle Bin, and files another
-program has open. Only while such an item is fenced are *Auto arrange* and *Align icons to grid*
-switched off; your setting comes back when nothing needs it any more.
+少数项目无法移动，会改为挪到屏幕外隐藏：公共桌面（`C:\Users\Public\Desktop`，需要管理员权限）
+里的快捷方式、"此电脑"/"回收站"，以及正被其他程序打开的文件。只有收纳了这类项目时，
+"自动排列图标"和"将图标与网格对齐"才会被暂时关闭；不再需要时会自动恢复你原来的设置。
 
-### What happens to files shown in a folder portal?
+### 文件夹栅栏里显示的文件会怎样？
 
-They stay in their folder. OpenFences doesn't move them into its storage folder, and removing the
-portal or exiting changes nothing. They are your real files, though: rename, delete, or drag one
-somewhere else, and the folder changes, as it would in Explorer. A portal shows up to 2,000 items,
-folders first, without hidden or system files.
+它们仍在原文件夹里。OpenFences 不会把它们移进收纳文件夹，删除这个栅栏或退出程序也不会改动它们。
+不过它们就是你的真实文件：在栅栏里重命名、删除或把它拖到别处，文件夹里的内容会跟着变，和在资源管理器
+里操作一样。一个文件夹栅栏最多显示 2,000 项，文件夹排在前面，不显示隐藏文件和系统文件。
 
-While a portal is open, you can rename the folders above it in Explorer, but not from a program that
-bypasses the Windows shell, such as `ren` or git. Folders on USB drives are read again every 15 s
-instead of being watched.
+文件夹栅栏打开期间，可以在资源管理器里重命名它的上级文件夹，但不经过 Windows Shell 的程序（如 `ren`、
+git）不行。U 盘上的文件夹不做实时监视，而是每 15 秒重新读取一次。
 
-### Which items does auto-collect take?
+### 自动收纳会收走哪些项目？
 
-Only items that are new on the desktop, in fences where you turned it on. What was already there,
-and what you take out of a fence, stays put unless you choose **Collect matching items now**.
+只收开启了该功能的栅栏所匹配的、桌面上**新出现**的项目。原本就在桌面上的，以及你从栅栏里拿出来的，
+都会留在桌面上，除非你点 **立即收纳匹配的项目**。
 
-A name pattern is a list of terms separated by `;` or `,`. A term with `*` or `?` must match the
-whole file name; any other term means "contains". A pattern match beats a kind match.
+名称匹配可以写多个词，用 `;` 或 `,` 分隔。带 `*` 或 `?` 的词需要匹配整个文件名，不带的表示"包含"。
+按名称匹配优先于按类型匹配。
 
-It waits for a file to be complete: unfinished downloads and files open in another program are left
-alone. Folders with more than 300 entries are never collected, and neither is an item whose name is
-already in a fence. Nothing is collected right after start, while fences are hidden, or while a mouse
-button is down.
+文件完整之后才会收纳：没下载完的文件和正被其他程序打开的文件不会动。超过 300 项的文件夹，以及与栅栏中
+已有项目同名的项目，也不会自动收纳。程序刚启动时、栅栏隐藏时、鼠标按键按住时同样不会收纳。
 
-If OneDrive syncs your Desktop, a collected item goes into a hidden folder that is synced too, so it
-also disappears from the desktop of your other PCs, as with an item you drag into a fence.
+如果桌面由 OneDrive 同步，收纳的项目会进入一个同样会被同步的隐藏文件夹，因此也会从你其他电脑的桌面上
+消失，和手动拖进栅栏时一样。
 
-### How do I uninstall?
+### 如何卸载？
 
-Turn off tray → **Settings** → **Start with Windows**, then tray → **Exit (icons stay where the fences were)**,
-then delete the program folder and `%LOCALAPPDATA%\OpenFences`. If you removed OpenFences without
-exiting it first, run `OpenFences.exe --restore-storage` or move the files out of
-`%USERPROFILE%\OpenFences Storage` yourself.
+先关闭托盘 → **设置** → **常规** → **开机启动**，再点托盘 → **退出（图标停留在原栅栏位置）**（文件会回到桌面），然后删除程序文件夹和
+`%LOCALAPPDATA%\OpenFences`。如果没退出就删掉了程序，运行 `OpenFences.exe --restore-storage`，
+或手动把 `%USERPROFILE%\OpenFences Storage` 里的文件移回桌面。
 
-### Does it inject anything into Explorer?
+### 会向资源管理器注入代码吗？
 
-No. OpenFences talks to the desktop through documented shell interfaces (`IShellWindows`,
-`IFolderView2`, `IShellFolder`) from its own process. If OpenFences crashes, Explorer keeps
-running.
+不会。OpenFences 在自己的进程里，通过公开文档化的 Shell 接口（`IShellWindows`、`IFolderView2`、
+`IShellFolder`）与桌面交互。即使 OpenFences 崩溃，资源管理器也不受影响。
 
-### What does the update check send?
+### 双击桌面空白后图标不见了怎么办？
 
-At most once a day, an anonymous request to `api.github.com` with a generic `OpenFences/<version>`
-user agent. Only after you confirm an update is the release downloaded, from GitHub. Turn the
-check off with tray → **Settings** → **Check for updates automatically**.
+再次双击桌面空白即可恢复；也可以点托盘 → **显示栅栏**，或按全局显示/隐藏栅栏热键（恢复时会一并显示桌面图标）。
+不想用这个手势可在 设置 → 常规 中关闭 **双击桌面空白隐藏所有图标**。
 
-## Performance
+### 检查更新会发送什么？
 
-Measured on Windows 11 (NativeAOT release build), the start with 33 fenced items and the rest with 48:
+本修改版不包含自动更新检查（已移除旧版残留的更新代码）；需要更新时请手动从 GitHub Releases 下载新版。
+
+## 性能
+
+在 Windows 11 上实测（NativeAOT 发布版），启动时间为 33 个项目，其余为 48 个项目：
 
 | | |
 |---|---|
-| Warm start → fences complete, with icons | 0.24 s |
-| Warm start → all icons re-extracted | 0.31 s |
-| CPU while idle | 0 ms over 30 s |
-| Memory | 21 MB private |
-| Painting a fence | 0.3 ms, no garbage collection |
+| 热启动 → 栅栏完整显示（含图标） | 0.24 秒 |
+| 热启动 → 所有图标重新提取完成 | 0.31 秒 |
+| 空闲 CPU | 30 秒内 0 毫秒 |
+| 内存 | 21 MB（私有） |
+| 绘制一个栅栏 | 0.3 毫秒，无垃圾回收 |
 
-A warm start means that Windows still has the files in memory. The first start after signing in is
-slower, because everything comes from disk while other programs start too: 4 to 12 s with the 0.1
-versions on the same PC. Version 0.2.0 does this work in parallel, but its effect at a real sign-in hasn't been
-measured yet. The `Startup:` line in `openfences.log` shows the times on your PC.
+热启动指所需文件还在 Windows 的内存缓存里。登录后的第一次启动会更慢，因为所有内容都要从磁盘读取，
+同时还有其他程序在启动：同一台电脑上，0.1 系列版本需要 4 到 12 秒。0.2.0 改为并行完成这些工作，但在真实登录时
+的效果还没有测量。`openfences.log` 中的 `Startup:` 一行会显示你电脑上的实际时间。
 
-## Build from source
+## 后续改进方向（Roadmap）
 
-Requires the .NET 11 SDK on Windows.
+以下是仍可继续完善的方向（未实现）：
+
+- **布局快照与导入导出**：定时/退出前保留多版本排布、托盘里一键恢复上一版；导出/导入方案文件。
+- **自动收纳规则增强**：正则、修改日期/大小/来源路径规则与优先级，以及“试试这条规则命中哪些桌面文件”的预览。
+- **栅栏内搜索**：<kbd>Ctrl</kbd>+<kbd>F</kbd> 搜索框过滤/高亮并回车打开；全局“查找物品在哪个栅栏”。
+- **文件夹栅栏增强**：子文件夹导航/返回上级、地址栏、过滤隐藏/系统文件、更多排序方式。
+- **每栅栏专属热键**：<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>1..9</kbd> 呼出/置顶某个栅栏。
+- **跨会话撤销**：操作历史随布局保存，重启后仍可撤销最近的移入/移出/删除/重命名。
+- **图形化诊断包**：托盘一键生成脱敏日志、显示器和布局诊断压缩包，便于反馈问题。
+- **可选更新提示**：仅提示 GitHub Releases 新版本并打开下载页，不自动替换 exe。
+- **桌面分页增强**：分页快捷键/滚轮切换、每页名称与默认页。
+- **桌面快捷操作**：批量对齐/等间距、收件箱式自动整理模板。
+
+## 从源码构建
+
+需要 Windows 上的 .NET 11 SDK。
 
 ```powershell
 dotnet build -c Release
 dotnet test
-dotnet publish src/OpenFences -c Release -r win-x64 -o publish   # single native exe
+dotnet publish src/OpenFences -c Release -r win-x64 -o publish   # 单个原生 exe
 ```
 
-If `publish` reports that no platform linker was found, install the *Desktop development with
-C++* workload from Visual Studio Build Tools.
+如果 `publish` 提示找不到平台链接器，请安装 Visual Studio Build Tools 的"使用 C++ 的桌面开发"工作负载。
 
-`tests/OpenFences.Bench` measures what a frame, a wallpaper and the lookups of a start take. It also
-paints every state of a fence, at three scalings and in three themes, and the screenshots above into PNG files. It
-shows no windows and touches none of your files:
+`tests/OpenFences.Bench` 测量绘制一帧、处理壁纸和启动时各项查找的耗时，还能把栅栏的所有状态（三种缩放、三种主题）
+和本页截图绘制成 PNG 文件。它不显示窗口，也不会动你的任何文件：
 
 ```powershell
 dotnet run --project tests/OpenFences.Bench -c Release
 dotnet run --project tests/OpenFences.Bench -c Release -- pictures bin/pictures
 ```
 
-To try a build without touching your own desktop, use sandbox mode. With **both** variables below
-set, the second folder is treated as the Desktop, and the app leaves the real desktop view, the
-registry, the sign-in task and updates alone. It runs beside your normal instance, and refuses to
-start (exit code 3) if either folder is, contains or lies inside your real Desktop, storage folder
-or settings folder. With only one of the two set it is not a sandbox, so set them together and close
-that PowerShell window when you are done.
+想试用自己构建的版本又不影响真实桌面，可以用沙盒模式。下面两个变量**同时**设置时，第二个文件夹会被当作
+桌面，程序不会碰真实的桌面视图、注册表、登录任务，也不检查更新。它可以和平时运行的实例同时存在；如果
+任一文件夹与真实桌面、收纳文件夹或设置文件夹相同、包含它们或位于其中，程序会拒绝启动（退出码 3）。
+只设置其中一个并不是沙盒，所以请两个一起设置，用完后关掉这个 PowerShell 窗口。
 
 ```powershell
 $env:OPENFENCES_DATA_DIR    = "$env:TEMP\OpenFences-sandbox\data"
@@ -234,16 +283,13 @@ $env:OPENFENCES_DESKTOP_DIR = "$env:TEMP\OpenFences-sandbox\desktop"
 dotnet run --project src/OpenFences -c Release
 ```
 
-How it works (native Win32 + Direct2D, the storage folder, the invariants the code must keep) is
-described in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Release notes are in
-[CHANGELOG.md](CHANGELOG.md).
+实现原理（原生 Win32 + Direct2D、收纳文件夹、代码必须遵守的约束）见
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)（英文）。更新记录见 [CHANGELOG.md](CHANGELOG.md)（英文）。
 
-## Contributing
+## 参与贡献
 
-Bug reports and pull requests are welcome. Please run `dotnet test` before opening a pull
-request, and add a test for any change to how files are moved or restored.
+欢迎提交问题和 Pull Request。提交前请运行 `dotnet test`；凡是改动文件移动或恢复逻辑的，请附带测试。
 
-## License
+## 许可证
 
-[MIT](LICENSE). OpenFences is an independent project and is not affiliated with Stardock or its
-*Fences®* product.
+[MIT](LICENSE)。原作者：amemiya02（[amemiya02/OpenFences](https://github.com/amemiya02/OpenFences)）；本修改版由 tony333222 维护（[tony333222/OpenFences-mod](https://github.com/tony333222/OpenFences-mod)）。OpenFences 是独立项目，与 Stardock 及其 *Fences®* 产品没有任何关联。

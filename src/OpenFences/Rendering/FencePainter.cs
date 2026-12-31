@@ -17,6 +17,8 @@ public sealed class FenceView
     public int ShownHeight, Scroll;
     public string Title = "";
     public bool IsPortal, RolledUp, Locked;
+    /// <summary>Show the system shortcut arrow on shortcut icons.</summary>
+    public bool ShortcutArrows;
     public Theme Theme = Theme.Current();
     /// <summary>0..1: now, and while the mouse is elsewhere.</summary>
     public float Opacity = 1, RestingOpacity = 1;

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using OpenFences.Core;
 using OpenFences.Interop;
 using Vortice.WIC;

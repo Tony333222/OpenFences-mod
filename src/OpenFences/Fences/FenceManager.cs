@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using OpenFences.App;
 using OpenFences.Core;
 using OpenFences.Desktop;
@@ -26,6 +26,8 @@ internal sealed class FenceManager : IDisposable
     private const nuint TimerAnimate = 1, TimerSave = 2, TimerRefresh = 3, TimerRender = 4, TimerReattach = 5, TimerAudit = 6,
         TimerDesktopChanged = 7, TimerCollect = 8, TimerSlowDrop = 9;
     private const int AuditMs = 3000;
+    /// <summary>自动排布时两块栅栏之间至少留出的间隔（物理像素）。</summary>
+    private const int LayoutGap = 12;
 
     private readonly nint _host;
     private readonly SynchronizationContext _ui;
@@ -43,12 +45,16 @@ internal sealed class FenceManager : IDisposable
     private readonly LayoutHistory _history;
     private readonly ShellRenameGuard _renames = new();
     private readonly Canvas _canvas = new();
+    private readonly AlignmentGuides _guides = new();
+    private readonly DesktopDoubleClick _desktopClick;
+    private bool _allIconsHidden;
     private Renderer? _renderer;
     private FencePainter? _painter;
 
     private readonly List<FenceWindow> _fences = [];
     private readonly HashSet<FenceWindow> _animating = [], _outdated = [];
     private long _lastTick;
+    private string _sessionKind = ""; // console or rdp as last seen; used to notice a change of session
 
     public LayoutDocument Document => _space.Document;
     public DesktopHandles Explorer => _space.Explorer;
@@ -57,6 +63,8 @@ internal sealed class FenceManager : IDisposable
     public DesktopDropForwarder Outside { get; } = new();
     public IDropTargetHelper? DropHelper { get; }
     public int DesktopIconSize => _space.IconSize;
+    /// <summary>拖动栅栏时的对齐参考线（全管理器共享一对细线窗口）。</summary>
+    public AlignmentGuides Guides => _guides;
     /// <summary>Items that are being dragged out of a fence right now.</summary>
     public OwnDrag? Drag { get; set; }
     public bool FencesVisible { get; private set; } = true;
@@ -81,6 +89,7 @@ internal sealed class FenceManager : IDisposable
         _times = $"message loop window +{StartupPrefetch.SinceProcessStart()} ms, ";
         _host = host;
         _ui = ui;
+        _sessionKind = Monitors.SessionKind;
         var (store, document, _) = _prefetch.Layout.GetAwaiter().GetResult();
         if (store.RecoveredFromBackup)
         {
@@ -101,6 +110,7 @@ internal sealed class FenceManager : IDisposable
         _lost = new LostFiles(_space, _arrivals, _adoption.Adopt);
         _collecting = new Collecting(_space, _shortcuts, _adoption.IsShownByPortal, (names, fence) => _adoption.Adopt(names, fence, int.MaxValue),
             ms => Arm(TimerCollect, Math.Clamp(ms, 10, int.MaxValue)));
+        if (Document.AutoCollectPaused) _collecting.Paused = true;
         Portals = new Portals(ui, _space, OnPortalChanged);
 
         _space.PutOnDesktop += _collecting.MarkKnown;
@@ -118,6 +128,8 @@ internal sealed class FenceManager : IDisposable
         };
         try { DropHelper = ComHelper.Create<IDropTargetHelper>(ShellGuids.CLSID_DragDropHelper, Native.CLSCTX_INPROC_SERVER); }
         catch (COMException ex) { Log.Error("Drag image helper unavailable", ex); }
+        _desktopClick = new DesktopDoubleClick(host, AppHost.WM_DESKTOP_DBLCLICK);
+        if (!AppPaths.Sandbox) _desktopClick.Start(); // 沙盒不能动真实桌面图标
         _times += $"fence manager +{StartupPrefetch.SinceProcessStart()} ms, ";
     }
 
@@ -154,12 +166,16 @@ internal sealed class FenceManager : IDisposable
         else _firstSnapshot = _bridge.SnapshotAsync(); // Explorer can answer while the windows are created
 
         await _prefetch.Renderer;
+        Renderer.Theme = Theme.Resolve(Document.Theme); // 用户选的主题（跟随 Windows/浅色/深色）
+        PopupMenu.FollowTheme();
         bool itemsReady = _prefetch.Items.IsCompleted;
         if (itemsReady) await TakeStoredItemsAsync();
         if (_space.Ended) return;
         if (_composing is null && _prefetch.Wallpaper.IsCompletedSuccessfully) Renderer.Wallpaper = _prefetch.Wallpaper.Result;
         if (Document.Fences.Count == 0) Document.Fences.Add(NewModel(L.T("Fence"), null, null));
+        ApplyProfile(); // 选/建当前显示器组合的布局方案
         foreach (var m in Document.Fences.ToList()) AddWindow(m);
+        SettleOverlaps(); // 自动排布后可能叠在一起的栅栏在这里推开
         WindowsBuilt = true;
         Passed("fence windows");
 
@@ -198,6 +214,9 @@ internal sealed class FenceManager : IDisposable
         _hook.Watch(Explorer);
         if (AppPaths.SandboxDesktop is { } dir) WatchSandboxDesktop(dir);
         _collecting.StartArming();
+        // 开机自启时显示器可能还没全部就绪（只枚举到一块屏），稍后再核对一次拓扑，
+        // 让栅栏回到真正属于它们的显示器；平时这一步由 WM_DISPLAYCHANGE 触发。
+        _ = Task.Delay(2000).ContinueWith(_ => _ui.Post(_ => { if (!_space.Ended) OnMonitorsMayHaveChanged(); }, null), TaskScheduler.Default);
         LogStartIfComplete();
     }
 
@@ -389,6 +408,21 @@ internal sealed class FenceManager : IDisposable
         catch (Exception ex) { Log.Error("The regular check failed", ex); }
     }
 
+    /// <summary>按时间自动卷起久未使用的栅栏（只处理当前页且正在显示的）。</summary>
+    private void RollUpIdleFences()
+    {
+        int minutes = Document.AutoRollUpMinutes;
+        if (minutes <= 0 || !FencesVisible || _fences.Count == 0) return;
+        // 正按着鼠标（拖动/选择）时不卷
+        if ((Native.GetAsyncKeyState(Native.VK_LBUTTON) & 0x8000) != 0 || (Native.GetAsyncKeyState(Native.VK_RBUTTON) & 0x8000) != 0) return;
+        long idle = minutes * 60_000L, now = Environment.TickCount64;
+        foreach (var f in _fences)
+        {
+            if (f.Model.RolledUp || f.Model.Page != Document.CurrentPage || f.InUse) continue;
+            if (now - f.LastUsed >= idle) f.SetRolled(true);
+        }
+    }
+
     /// <summary>Explicit user refresh: reads the desktop again and extracts every icon afresh.</summary>
     public void RefreshAllIcons()
     {
@@ -444,6 +478,55 @@ internal sealed class FenceManager : IDisposable
         if (names.Count > 0) AdoptFromDesktop(names, f, int.MaxValue); // asks when a fence has a file of that name
     }
 
+    /// <summary>至少有一个栅栏启用了自动收纳规则。</summary>
+    public bool HasCollectRules => Document.Fences.Any(m => m.Rule.IsActive);
+
+    /// <summary>暂停/恢复自动收纳新桌面项目（手动“收纳桌面图标”仍可用）。</summary>
+    public void SetAutoCollectPaused(bool paused)
+    {
+        Document.AutoCollectPaused = paused;
+        _collecting.Paused = !FencesVisible || paused;
+        ScheduleSave();
+    }
+
+    /// <summary>把快捷方式箭头开关应用到全部栅栏。</summary>
+    public void ApplyShortcutArrowsToAll(bool arrows)
+    {
+        if (!WindowsBuilt) return;
+        foreach (var f in _fences)
+        {
+            if (f.Model.ShortcutArrows == arrows) continue;
+            f.Model.ShortcutArrows = arrows;
+            f.OnLookChanged();
+        }
+        ScheduleSave();
+    }
+
+    /// <summary>一键收纳：把桌面上散落、且被某个栅栏规则命中的图标收进对应栅栏（一次撤销可全部收回）。</summary>
+    public void CollectDesktopNow()
+    {
+        if (!WindowsBuilt) return;
+        var groups = _collecting.MatchingAll(Document.Fences);
+        if (groups.Count == 0) return;
+        _history.Record(L.T("Collect desktop icons"), () =>
+        {
+            foreach (var (fence, names) in groups)
+                if (_fences.Find(f => f.Model == fence) is { } f && names.Count > 0)
+                    AdoptFromDesktop(names, f, int.MaxValue); // 有同名冲突时逐个询问
+        });
+    }
+
+    /// <summary>所有栅栏都卷起了？菜单用它决定显示“全部卷起”还是“全部展开”。</summary>
+    public bool AllFencesRolled => _fences.Count > 0 && _fences.TrueForAll(f => f.Model.RolledUp);
+
+    /// <summary>把所有栅栏卷起或展开。</summary>
+    public void SetAllRolled(bool rolled)
+    {
+        if (!WindowsBuilt) return;
+        foreach (var f in _fences) f.SetRolled(rolled);
+        ScheduleSave();
+    }
+
     /// <param name="at">Where they were dropped; null = beside the fence.</param>
     public void ReleaseToDesktop(IReadOnlyList<string> names, POINT? at, FenceWindow from)
     {
@@ -496,22 +579,79 @@ internal sealed class FenceManager : IDisposable
             files.Count, string.Join("\n", files.Select(Path.GetFileName))),
         "OpenFences", Native.MB_ICONINFORMATION | Native.MB_SETFOREGROUND);
 
-    /// <summary>Sorts a fence once, or sets a portal's lasting order.</summary>
+    private ItemSortKey SortKey(string n)
+    {
+        bool dir = Directory.Exists(n);
+        return new ItemSortKey(_space.Find(n)?.DisplayName ?? Path.GetFileName(n), dir, dir ? "" : Path.GetExtension(n), File.GetLastWriteTimeUtc(n));
+    }
+
+    /// <summary>Sorts a fence once, or sets a portal's lasting order. Free: no sorting — the user drags the order.</summary>
     public void SortBy(FenceWindow f, SortMode mode)
     {
         if (f.Model.IsPortal)
         {
             f.Model.Sort = mode;
-            Portals.Of(f.Model)?.SetSort(mode);
+            var portal = Portals.Of(f.Model);
+            if (mode == SortMode.Free)
+            {
+                // 首次进入自由排列：把当前屏幕上的顺序作为起点，用户拖过之后才偏离它。
+                if (f.Model.FreeOrder.Count == 0)
+                    f.Model.FreeOrder = [.. (portal?.Items ?? []).Select(i => i.ParsingName)];
+                portal?.SetFreeOrder(f.Model.FreeOrder);
+            }
+            portal?.SetSort(mode);
             ScheduleSave();
             return;
         }
-        _history.Record(L.T("Sort"), () => f.Model.Items.Reorder(ItemSorter.Sort(f.Model.Items, n =>
+        if (mode == SortMode.Free)
         {
-            bool dir = Directory.Exists(n);
-            return new ItemSortKey(_space.Find(n)?.DisplayName ?? Path.GetFileName(n), dir, dir ? "" : Path.GetExtension(n), File.GetLastWriteTimeUtc(n));
-        }, mode, foldersFirst: false)));
+            f.Model.Sort = mode; // 普通栅栏本就不自动排序：只记下模式，让菜单能勾选当前状态
+            ScheduleSave();
+            return;
+        }
+        f.Model.Sort = mode;
+        _history.Record(L.T("Sort"), () => f.Model.Items.Reorder(ItemSorter.Sort(f.Model.Items, SortKey, mode, foldersFirst: false)));
         _space.NotifyChanged();
+    }
+
+    /// <summary>一键整理：按指定方式把所有栅栏排齐一次（文件夹栅栏改为该排序方式）。</summary>
+    public void SortAll(SortMode mode)
+    {
+        if (!WindowsBuilt || mode == SortMode.Free) return;
+        _history.Record(L.T("Sort"), () =>
+        {
+            foreach (var f in _fences)
+            {
+                f.Model.Sort = mode;
+                if (f.Model.IsPortal) Portals.Of(f.Model)?.SetSort(mode);
+                else f.Model.Items.Reorder(ItemSorter.Sort(f.Model.Items, SortKey, mode, foldersFirst: false));
+            }
+        });
+        _space.NotifyChanged();
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// 自由排列的门户：项目被拖到栅栏内的新位置后，更新并保存用户的顺序。
+    /// </summary>
+    /// <param name="index">插入位置，按当前显示顺序计算。</param>
+    public void ReorderPortal(FenceWindow f, IReadOnlyList<string> names, int index)
+    {
+        if (f.Model.Sort != SortMode.Free || names.Count == 0) return;
+        var portal = Portals.Of(f.Model);
+        if (portal is null) return;
+        var current = portal.Items.Select(i => i.ParsingName).ToList();
+        var moving = new HashSet<string>(names, StringComparer.OrdinalIgnoreCase);
+        var dragged = current.Where(moving.Contains).ToList();
+        if (dragged.Count == 0) return;
+        var rest = current.Where(n => !moving.Contains(n)).ToList();
+        // 插入位置是按显示项目算的；被拖的项目移走后，空位要减去它们中排在插入点前面的个数。
+        int before = current.Take(Math.Clamp(index, 0, current.Count)).Count(moving.Contains);
+        rest.InsertRange(Math.Clamp(index - before, 0, rest.Count), dragged);
+        if (rest.SequenceEqual(current, StringComparer.OrdinalIgnoreCase)) return; // 拖回了原处，什么都没变
+        f.Model.FreeOrder = [.. rest];
+        portal.SetFreeOrder(rest);
+        ScheduleSave();
     }
 
     /// <summary>Returns the item's new path when it is known already.</summary>
@@ -570,27 +710,52 @@ internal sealed class FenceManager : IDisposable
     private FenceModel NewModel(string title, string? folder, RectI? at)
     {
         var mon = Monitors.Primary;
-        int Px(int v) => (int)(v * mon.Dpi / 96);
-        int step = Px(28) * (_fences.Count % 8); // so that new fences don't lie exactly on top of each other
-        var body = at ?? new RectI(mon.WorkArea.Right - Px(380 + 24) + step, mon.WorkArea.Y + Px(24) + step, Px(380), Px(280));
+        var body = at ?? DefaultBody(mon, _fences.Count);
         if (at is not null) mon = Monitors.Of(body);
-        return new FenceModel { Title = title, FolderPath = folder, Bounds = Placement.Clamp(body, mon.WorkArea), Monitor = mon.Device, MonitorWorkArea = mon.WorkArea, Dpi = mon.Dpi };
+        var clamped = Placement.Clamp(body, mon.WorkArea);
+        // Stored relative to the primary monitor's work area, and the origin it was measured against is
+        // recorded with it: see Placement.
+        var primaryWa = Monitors.Primary.WorkArea;
+        Document.PrimaryWorkArea = primaryWa;
+        return new FenceModel
+        {
+            Title = title, FolderPath = folder, Bounds = Placement.ToRelative(clamped, primaryWa),
+            Monitor = mon.Device, MonitorWorkArea = mon.WorkArea, Dpi = mon.Dpi,
+            ShortcutArrows = Document.ShortcutArrowsDefault, Page = Document.CurrentPage
+        };
+    }
+
+    /// <summary>
+    /// Where a fence with no place of its own goes: near the top right of the primary monitor, stepped so
+    /// that several of them do not lie on top of each other. The place a newly made fence gets, and the
+    /// place a fence lands in when the arrangement in force has no entry for it.
+    /// </summary>
+    private static RectI DefaultBody(MonitorDesc mon, int index)
+    {
+        int Px(int v) => (int)(v * mon.Dpi / 96);
+        int step = Px(28) * (index % 8);
+        return new RectI(mon.WorkArea.Right - Px(380 + 24) + step, mon.WorkArea.Y + Px(24) + step, Px(380), Px(280));
     }
 
     /// <summary>Where a fence goes on the monitors there are now. Its saved place stays as it is, for when its monitor comes back.</summary>
-    internal static (RectI Body, uint Dpi) Locate(FenceModel m, IReadOnlyList<MonitorDesc> monitors)
+    internal (RectI Body, uint Dpi) Locate(FenceModel m)
     {
-        var mon = Placement.PickMonitor(m.Monitor, m.Bounds, monitors);
-        return (Placement.Restore(m.Bounds, m.MonitorWorkArea, m.Dpi, mon), mon.Dpi);
+        var monitors = Monitors.All;
+        // The stored bounds are relative to the primary monitor's work area, so they mean the same thing
+        // whatever the topology: measure them against the primary work area of this session, then pick the
+        // monitor by name, then by where that lands, then fall back to the primary one.
+        var primaryWa = monitors.FirstOrDefault(x => x.Primary)?.WorkArea ?? monitors[0].WorkArea;
+        var mon = Placement.PickMonitor(m.Monitor, m.Bounds, Document.PrimaryWorkArea, m.MonitorWorkArea, monitors);
+        return (Placement.Restore(m.Bounds, Document.PrimaryWorkArea, m.MonitorWorkArea, m.Dpi, mon, primaryWa), mon.Dpi);
     }
 
     private FenceWindow AddWindow(FenceModel m)
     {
-        var (body, dpi) = Locate(m, Monitors.All);
+        var (body, dpi) = Locate(m);
         var f = new FenceWindow(this, m, body, dpi);
         _fences.Add(f);
         Portals.Open(m);
-        if (!FencesVisible) Native.ShowWindow(f.Hwnd, Native.SW_HIDE);
+        if (!FencesVisible || m.Page != Document.CurrentPage) Native.ShowWindow(f.Hwnd, Native.SW_HIDE);
         return f;
     }
 
@@ -601,7 +766,9 @@ internal sealed class FenceManager : IDisposable
         Document.Fences.Add(m);
         ScheduleSave();
         if (!FencesVisible) SetFencesVisible(true);
-        return AddWindow(m);
+        var f = AddWindow(m);
+        SettleOverlaps(); // 新建的栅栏不能压在别的栅栏上
+        return f;
     }
 
     private static RectI Beside(FenceWindow f)
@@ -643,6 +810,8 @@ internal sealed class FenceManager : IDisposable
             _animating.Remove(f);
             _outdated.Remove(f);
             f.Dispose();
+            NormalizeCurrentPage();
+            ApplyPageVisibility();
             _space.NotifyChanged();
         });
         ReportInUse(stuck, f.Hwnd);
@@ -652,7 +821,7 @@ internal sealed class FenceManager : IDisposable
     {
         foreach (var f in _fences)
         {
-            (f.Model.Transparency, f.Model.Tint, f.Model.IconSize) = (like.Transparency, like.Tint, like.IconSize);
+            (f.Model.Transparency, f.Model.Tint, f.Model.IconSize, f.Model.ShortcutArrows) = (like.Transparency, like.Tint, like.IconSize, like.ShortcutArrows);
             f.OnLookChanged();
         }
         ScheduleSave();
@@ -661,8 +830,119 @@ internal sealed class FenceManager : IDisposable
     public void SetFencesVisible(bool visible)
     {
         FencesVisible = visible;
-        _collecting.Paused = !visible;
-        foreach (var f in _fences) Native.ShowWindow(f.Hwnd, visible ? Native.SW_SHOWNOACTIVATE : Native.SW_HIDE);
+        if (visible)
+        {
+            _allIconsHidden = false;
+            ShowDesktopIcons(true);
+            foreach (var f in _fences) f.Touch(); // 重新显示后重新计闲置时间
+        }
+        _collecting.Paused = !visible || Document.AutoCollectPaused;
+        ApplyPageVisibility();
+    }
+
+    /// <summary>按总开关与当前桌面分页显示/隐藏每块栅栏的窗口。</summary>
+    private void ApplyPageVisibility()
+    {
+        foreach (var f in _fences)
+            Native.ShowWindow(f.Hwnd, FencesVisible && f.Model.Page == Document.CurrentPage ? Native.SW_SHOWNOACTIVATE : Native.SW_HIDE);
+    }
+
+    /// <summary>显示或隐藏 Explorer 的桌面图标列表。</summary>
+    private void ShowDesktopIcons(bool visible)
+    {
+        nint list = _space.Explorer.ListView;
+        if (list != 0) Native.ShowWindow(list, visible ? Native.SW_SHOWNOACTIVATE : Native.SW_HIDE);
+    }
+
+    /// <summary>双击桌面空白：隐藏/恢复所有图标（隐藏全部栅栏 + Explorer 桌面图标）。</summary>
+    public void ToggleDesktopIcons()
+    {
+        if (!WindowsBuilt) return;
+        _allIconsHidden = !_allIconsHidden;
+        if (_allIconsHidden)
+        {
+            SetFencesVisible(false);
+            ShowDesktopIcons(false);
+        }
+        else SetFencesVisible(true);
+    }
+
+    /// <summary>桌面空白处的双击（来自低级鼠标钩子的消息）：按设置隐藏或恢复全部图标。</summary>
+    public void OnDesktopDoubleClick(nint l)
+    {
+        if (_space.Ended || !Document.HideIconsOnDoubleClick) return;
+        int x = (short)((long)l & 0xFFFF), y = (short)(((long)l >> 16) & 0xFFFF);
+        var pt = new POINT(x, y);
+        if (!IsDesktopBlankWindow(Native.WindowFromPoint(pt))) return; // 点在栅栏/窗口/图标上
+        if (IsDesktopIconAt(pt)) return; // 双击图标是打开它，不是隐藏
+        ToggleDesktopIcons();
+    }
+
+    /// <summary>该窗口是否就是桌面空白表面（ListView 隐藏时可能是 DefView/Progman/WorkerW）。</summary>
+    private bool IsDesktopBlankWindow(nint at)
+    {
+        if (at == 0) return false;
+        var h = _space.Explorer;
+        if (DesktopWindows.IsDesktopSurface(at, h)) return true;
+        return at == Native.GetParent(h.DefView); // DefView 的宿主（Progman 或 WorkerW）
+    }
+
+    private bool IsDesktopIconAt(POINT screen)
+    {
+        nint list = _space.Explorer.ListView;
+        if (list == 0) return false;
+        POINT origin = default;
+        Native.ClientToScreen(list, ref origin);
+        var (spX, spY) = (_space.Spacing.X, _space.Spacing.Y);
+        int x = screen.X - origin.X, y = screen.Y - origin.Y;
+        foreach (var it in _space.OnDesktop.Values)
+        {
+            if (Document.IsFenced(it.ParsingName)) continue; // 已收进栅栏的不是桌面图标
+            if (x >= it.Position.X && x < it.Position.X + spX && y >= it.Position.Y && y < it.Position.Y + spY) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Moves the fences to where the arrangement in force puts them, then keeps them from overlapping.
+    /// Pinned fences move to their saved place too: a pin means "I am not going to drag this", not
+    /// "this must never move". Skipping them would leave the window where the last topology put it while
+    /// its saved place says otherwise.
+    /// </summary>
+    private void Relayout()
+    {
+        foreach (var f in _fences)
+        {
+            var (body, dpi) = Locate(f.Model);
+            f.SetPlace(body, dpi);
+        }
+        SettleOverlaps(); // 重锚定可能把几块栅栏算到同一片上，这里排开它们
+    }
+
+    /// <summary>
+    /// 确保自动排布出来的栅栏互不重叠：启动、远程会话、显示器拓扑变化或新建栅栏时，
+    /// 重锚定可能把几块栅栏算到同一片区域。按它们现在所在的显示器分组，在各自的工作区内
+    /// 就近挪开；空位不够就网格重排。锁定的栅栏优先留在原位，其他栅栏让开。
+    /// 只改窗口位置，不改保存的布局：拓扑恢复后仍能按保存的位置回去。
+    /// </summary>
+    private void SettleOverlaps()
+    {
+        if (_fences.Count < 2) return;
+        foreach (var group in _fences.Where(f => f.Model.Page == Document.CurrentPage).GroupBy(f => Monitors.Of(f.Body).WorkArea))
+        {
+            var list = group.ToList();
+            if (list.Count < 2) continue;
+            // 锁定的栅栏先占位（保留原位），未锁定的再挪开。
+            var order = Enumerable.Range(0, list.Count)
+                .OrderBy(i => list[i].Model.Locked ? 0 : 1).ThenBy(i => i).ToList();
+            var rects = order.ConvertAll(i => list[i].Body);
+            var placed = Placement.Separate(rects, group.Key, LayoutGap);
+            for (int k = 0; k < order.Count; k++)
+            {
+                var f = list[order[k]];
+                if (placed[k] != f.Body) f.SetPlace(placed[k], f.Dpi);
+            }
+        }
     }
 
     /// <summary>Tab: the next fence in reading order gets the keyboard.</summary>
@@ -704,11 +984,12 @@ internal sealed class FenceManager : IDisposable
             {
                 if (f.Hwnd != 0 && Native.GetParent(f.Hwnd) == Explorer.DefView) continue; // already home
                 f.Reattach();
-                if (!FencesVisible) Native.ShowWindow(f.Hwnd, Native.SW_HIDE);
+                if (!FencesVisible || f.Model.Page != Document.CurrentPage) Native.ShowWindow(f.Hwnd, Native.SW_HIDE);
                 any = true;
             }
         }
         finally { _reattaching = false; }
+        if (_allIconsHidden) ShowDesktopIcons(false); // Explorer 重新启动后把隐藏的桌面图标再藏起来
         Native.KillTimer(_host, TimerReattach);
         _hook.Watch(Explorer);
         RenewWatchers(onlyFailed: false);
@@ -738,13 +1019,13 @@ internal sealed class FenceManager : IDisposable
     public void OnMonitorsMayHaveChanged()
     {
         var before = Monitors.All;
+        var kindBefore = _sessionKind;
         Monitors.Changed();
-        if (before.SequenceEqual(Monitors.All)) return;
-        foreach (var f in _fences)
-        {
-            var (body, dpi) = Locate(f.Model, Monitors.All);
-            f.SetPlaceIfAllowed(body, dpi);
-        }
+        _sessionKind = Monitors.SessionKind;
+        bool topologyChanged = !before.SequenceEqual(Monitors.All);
+        if (!topologyChanged && _sessionKind == kindBefore) return;
+        // 显示器组合变了：布局方案是手动切换的快照，这里不自动换方案，只按新拓扑重排。
+        Relayout(); // 换方案/会话切换时固定的栅栏也要移动
         _ = UpdateWallpaperAsync();
         _parking.ForgetAll();
         RequestRefresh();
@@ -760,8 +1041,273 @@ internal sealed class FenceManager : IDisposable
             float scale = mon.Dpi / (float)f.Dpi;
             f.SetPlace(f.Body with { W = (int)MathF.Round(f.Body.W * scale), H = (int)MathF.Round(f.Body.H * scale) }, mon.Dpi);
         }
-        (f.Model.Bounds, f.Model.Monitor, f.Model.MonitorWorkArea, f.Model.Dpi) = (f.Body, mon.Device, mon.WorkArea, mon.Dpi);
+        // Stored relative to the primary monitor's work area, and the origin it was measured against is
+        // recorded with it: see Placement.
+        var primaryWa = Monitors.Primary.WorkArea;
+        Document.PrimaryWorkArea = primaryWa;
+        (f.Model.Bounds, f.Model.Monitor, f.Model.MonitorWorkArea, f.Model.Dpi) =
+            (Placement.ToRelative(f.Body, primaryWa), mon.Device, mon.WorkArea, mon.Dpi);
         ScheduleSave();
+    }
+
+    // ---- 布局方案：手动切换的快照 --------------------------------------------------------
+
+    /// <summary>当前生效方案的 key（Profiles 的键）；旧数据或首次运行时为空。</summary>
+    private string? ActiveProfileKey()
+    {
+        if (Document.ActiveProfile is { } key && Document.Profiles.ContainsKey(key)) return key;
+        string kind = Monitors.SessionKind;
+        return Document.Profiles.ContainsKey(kind) ? kind : null;
+    }
+
+    /// <summary>当前生效方案的 key，供托盘的方案菜单用。</summary>
+    public string? CurrentProfileKey => ActiveProfileKey();
+
+    /// <summary>所有布局方案（按保存顺序），供托盘的方案菜单列出。</summary>
+    public IEnumerable<(string Key, LayoutProfile Profile)> Profiles => Document.Profiles.Select(p => (p.Key, p.Value));
+
+    /// <summary>方案在菜单里显示的名字；旧数据里按会话类型分的方案没有名字，用默认称呼。</summary>
+    public static string ProfileTitle(string key, LayoutProfile profile) =>
+        !string.IsNullOrWhiteSpace(profile.Name) ? profile.Name
+        : key == "rdp" ? L.T("Remote desktop") : L.T("Local desktop");
+
+    /// <summary>把一块栅栏现在的状态做成快照。</summary>
+    private static FenceGeometry Snapshot(FenceModel m) => new()
+    {
+        Bounds = m.Bounds, Monitor = m.Monitor, MonitorWorkArea = m.MonitorWorkArea, Dpi = m.Dpi,
+        Page = m.Page, RolledUp = m.RolledUp,
+    };
+
+    /// <summary>当前生效的方案；没有就建一套（把现在的排布作为第一套快照）。</summary>
+    private LayoutProfile CurrentProfile()
+    {
+        var key = ActiveProfileKey();
+        if (key is not null && Document.Profiles.TryGetValue(key, out var known)) return known;
+        key = SelectProfile();
+        Document.ActiveProfile = key;
+        return Document.Profiles[key];
+    }
+
+    /// <summary>
+    /// 布局方案是手动切换的快照：不再按显示器组合自动匹配或自动新建。
+    /// 有生效方案就用它；旧数据里按会话类型分的方案（键 "console"/"rdp"）直接沿用；
+    /// 一套都没有时，把当前排布保存成第一套方案。
+    /// </summary>
+    private string SelectProfile()
+    {
+        if (ActiveProfileKey() is { } activeKey) return activeKey;
+        string kind = Monitors.SessionKind;
+        if (Document.Profiles.ContainsKey(kind)) return kind;
+
+        string newKey = "m-" + Guid.NewGuid().ToString("N")[..10];
+        var profile = new LayoutProfile
+        {
+            Name = NextProfileName(),
+            Description = Monitors.Describe(),
+            PrimaryWorkArea = Document.PrimaryWorkArea.IsEmpty ? Monitors.Primary.WorkArea : Document.PrimaryWorkArea,
+            Updated = DateTime.Now,
+        };
+        foreach (var m in Document.Fences) profile.Fences[m.Id] = Snapshot(m);
+        Document.Profiles[newKey] = profile;
+        Document.ActiveProfile = newKey;
+        ScheduleSave();
+        return newKey;
+    }
+
+    private string NextProfileName()
+    {
+        for (int i = 1; ; i++)
+        {
+            string name = L.T("Profile {0}", i);
+            if (!Document.Profiles.Values.Any(p => p.Name == name)) return name;
+        }
+    }
+
+    /// <summary>
+    /// 把当前方案快照应用到每块栅栏。方案里没有的栅栏按网格摆到主屏，但不写进方案——
+    /// 快照只在用户显式保存时更新。
+    /// </summary>
+    private void ApplyProfile()
+    {
+        string key = SelectProfile();
+        Document.ActiveProfile = key;
+        var profile = Document.Profiles[key];
+
+        if (!profile.PrimaryWorkArea.IsEmpty) Document.PrimaryWorkArea = profile.PrimaryWorkArea;
+        foreach (var m in Document.Fences)
+            if (profile.Fences.TryGetValue(m.Id, out var g))
+            {
+                (m.Bounds, m.Monitor, m.MonitorWorkArea, m.Dpi) = (g.Bounds, g.Monitor, g.MonitorWorkArea, g.Dpi);
+                if (g.Page is { } page) m.Page = page;
+                if (g.RolledUp is { } rolled) m.RolledUp = rolled;
+            }
+
+        var mon = Monitors.Primary;
+        var unplaced = Document.Fences.Where(m => !profile.Fences.ContainsKey(m.Id)).ToList();
+        if (unplaced.Count == 0) return;
+        int Px(int v) => (int)(v * mon.Dpi / 96);
+        var sizes = unplaced.ConvertAll(m => new RectI(0, 0,
+            m.Bounds.W > 0 ? m.Bounds.W : Px(380), m.Bounds.H > 0 ? m.Bounds.H : Px(280)));
+        var placed = Placement.Grid(sizes, mon.WorkArea, LayoutGap);
+        for (int i = 0; i < unplaced.Count; i++)
+        {
+            var m = unplaced[i];
+            (m.Bounds, m.Monitor, m.MonitorWorkArea, m.Dpi) =
+                (Placement.ToRelative(placed[i], Document.PrimaryWorkArea), mon.Device, mon.WorkArea, mon.Dpi);
+        }
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// 只把窗口挪到 Model 记录的位置，不自动推开重叠的栅栏：
+    /// 快照里本来就可能是重叠排布，切回去要一模一样。
+    /// </summary>
+    private void RelayoutExact()
+    {
+        foreach (var f in _fences)
+        {
+            var (body, dpi) = Locate(f.Model);
+            f.SetPlace(body, dpi);
+            f.SyncRolled();
+        }
+    }
+
+    /// <summary>手动切换到另一套方案快照。</summary>
+    public void SwitchProfile(string key)
+    {
+        if (!WindowsBuilt || !Document.Profiles.ContainsKey(key)) return;
+        Document.ActiveProfile = key;
+        ApplyProfile();
+        RelayoutExact();
+        NormalizeCurrentPage();
+        ApplyPageVisibility();
+        ScheduleSave();
+    }
+
+    /// <summary>把当前排布另存为一套新方案并切换过去。</summary>
+    public void SaveAsNewProfile()
+    {
+        if (!WindowsBuilt) return;
+        var source = CurrentProfile();
+        string key = "m-" + Guid.NewGuid().ToString("N")[..10];
+        var profile = new LayoutProfile
+        {
+            Name = NextProfileName(),
+            Description = Monitors.Describe(),
+            PrimaryWorkArea = source.PrimaryWorkArea.IsEmpty ? Document.PrimaryWorkArea : source.PrimaryWorkArea,
+            Updated = DateTime.Now,
+        };
+        foreach (var m in Document.Fences) profile.Fences[m.Id] = Snapshot(m);
+        Document.Profiles[key] = profile;
+        Document.ActiveProfile = key;
+        ScheduleSave();
+    }
+
+    /// <summary>删除当前方案（只剩一套时不允许），并切到剩下的第一套。</summary>
+    public void DeleteCurrentProfile()
+    {
+        if (!WindowsBuilt || Document.Profiles.Count <= 1 || ActiveProfileKey() is not { } key) return;
+        Document.Profiles.Remove(key);
+        Document.ActiveProfile = Document.Profiles.Keys.First();
+        ApplyProfile();
+        RelayoutExact();
+        NormalizeCurrentPage();
+        ApplyPageVisibility();
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// 把当前排布写入当前方案（覆盖旧快照）。这是快照的唯一更新入口：
+    /// 栅栏移动、新建都不会自动改方案。
+    /// </summary>
+    public void SaveArrangementForThisSession()
+    {
+        if (!WindowsBuilt) return;
+        var profile = CurrentProfile();
+        profile.Description = Monitors.Describe();
+        profile.PrimaryWorkArea = Document.PrimaryWorkArea;
+        profile.Updated = DateTime.Now;
+        profile.Fences.Clear();
+        foreach (var m in Document.Fences) profile.Fences[m.Id] = Snapshot(m);
+        ScheduleSave();
+    }
+
+    // ---- 桌面分页：多页栅栏 -----------------------------------------------------------------
+
+    /// <summary>用到的页码（升序）；没有栅栏时当作只有第 0 页。</summary>
+    public List<int> Pages => Document.Fences.Count == 0 ? [0] : Document.Fences.Select(m => m.Page).Distinct().OrderBy(p => p).ToList();
+
+    public int CurrentPage => Document.CurrentPage;
+
+    private void NormalizeCurrentPage()
+    {
+        var pages = Pages;
+        if (!pages.Contains(Document.CurrentPage)) Document.CurrentPage = pages[0];
+    }
+
+    /// <summary>切到另一页：只显示这一页的栅栏（总开关关闭时都不显示）。</summary>
+    public void SwitchPage(int page)
+    {
+        if (!WindowsBuilt || page == Document.CurrentPage || !Pages.Contains(page)) return;
+        Document.CurrentPage = page;
+        foreach (var f in _fences) if (f.Model.Page == page) f.Touch();
+        ApplyPageVisibility();
+        ScheduleSave();
+    }
+
+    /// <summary>切到下一页（循环）。</summary>
+    public void NextPage()
+    {
+        if (!WindowsBuilt) return;
+        var pages = Pages;
+        if (pages.Count <= 1) return;
+        SwitchPage(pages[(pages.IndexOf(Document.CurrentPage) + 1) % pages.Count]);
+    }
+
+    /// <summary>把栅栏移到某一页；若当前页因此变空了，就切到还有栅栏的页。</summary>
+    public void MoveFenceToPage(FenceWindow f, int page)
+    {
+        if (!WindowsBuilt || f.Model.Page == page) return;
+        f.Model.Page = page;
+        NormalizeCurrentPage();
+        ApplyPageVisibility();
+        ScheduleSave();
+    }
+
+    /// <summary>把栅栏移到新的一页，并立刻切到那一页。</summary>
+    public void MoveFenceToNewPage(FenceWindow f)
+    {
+        if (!WindowsBuilt) return;
+        int page = Pages.Max() + 1;
+        f.Model.Page = page;
+        Document.CurrentPage = page;
+        ApplyPageVisibility();
+        ScheduleSave();
+    }
+
+    /// <summary>
+    /// Puts every fence back on the screen: a grid on the primary monitor's work area. For when a change of
+    /// monitors left fences outside the visible area, where no drag can reach them. A fence keeps its size
+    /// where that fits and is shrunk where it does not. Pinned fences are moved too: being out of sight is
+    /// never what pinning meant to allow.
+    /// </summary>
+    public void ResetFencePositions()
+    {
+        var fences = _fences.Where(f => f.Model.Page == Document.CurrentPage).ToList();
+        if (fences.Count == 0) return;
+        var mon = Monitors.Primary;
+        var wa = mon.WorkArea;
+        var placed = Placement.Grid(fences.ConvertAll(f => f.Body), wa, LayoutGap);
+
+        Document.PrimaryWorkArea = wa;
+        for (int i = 0; i < fences.Count; i++)
+        {
+            var f = fences[i];
+            f.SetPlace(placed[i], mon.Dpi);
+            (f.Model.Bounds, f.Model.Monitor, f.Model.MonitorWorkArea, f.Model.Dpi) =
+                (Placement.ToRelative(placed[i], wa), mon.Device, mon.WorkArea, mon.Dpi);
+        }
+        SaveArrangementForThisSession(); // where they are now is where this session keeps them
     }
 
     public POINT ToParent(POINT screen)
@@ -793,10 +1339,20 @@ internal sealed class FenceManager : IDisposable
         catch (Exception ex) { Log.Error("Wallpaper composition failed; using a plain background", ex); }
     }
 
+    /// <summary>Sets the theme: null = follow Windows, "light" or "dark"; takes effect at once.</summary>
+    public void SetTheme(string? preference)
+    {
+        Document.Theme = preference is "light" or "dark" ? preference : null;
+        PopupMenu.FollowTheme();
+        if (_renderer is not null) _renderer.Theme = Theme.Resolve(Document.Theme);
+        InvalidateAll();
+        ScheduleSave();
+    }
+
     /// <summary>Call for every settings change; most have nothing to do with colours.</summary>
     public void OnThemeMayHaveChanged()
     {
-        var now = Theme.Current();
+        var now = Theme.Resolve(Document.Theme);
         if (_renderer is null || now == _renderer.Theme) return;
         _renderer.Theme = now;
         PopupMenu.FollowTheme();
@@ -811,7 +1367,7 @@ internal sealed class FenceManager : IDisposable
     {
         var portal = Portals.Of(to.Model);
         portal?.IconUse.NextFrame();
-        Painter.Paint(_canvas, v, (item, size) => Icons.Get(item, size, portal));
+        Painter.Paint(_canvas, v, (item, size) => Icons.Get(item, size, portal, v.ShortcutArrows));
         _canvas.Present(to.Hwnd);
         if (s_dumpDir is not null) _canvas.Dump(Path.Combine(s_dumpDir, $"fence-{to.Model.Id:N}.bgra"));
     }
@@ -862,7 +1418,7 @@ internal sealed class FenceManager : IDisposable
                 break;
             case TimerDesktopChanged: _ = RefreshAsync(); break; // new and removed icons, and escaped ones
             case TimerReattach: Reattach(); break;
-            case TimerAudit: _ = AuditAsync(); break;
+            case TimerAudit: _ = AuditAsync(); RollUpIdleFences(); break;
             // Only looks again at the files it knows about, unless it still needs a complete list from Explorer.
             case TimerCollect: _ = _collecting.Armed ? _collecting.RunAsync() : RefreshAsync(); break;
             case TimerSlowDrop:
@@ -992,6 +1548,8 @@ internal sealed class FenceManager : IDisposable
         _storageWatcher?.Dispose();
         _loader.Dispose();
         _bridge.Dispose();
+        _guides.Dispose();
+        _desktopClick.Dispose();
         _canvas.Dispose();
         _renderer?.Dispose(); // not the property: it throws again if creating the renderer failed
     }

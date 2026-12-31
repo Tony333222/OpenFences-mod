@@ -17,14 +17,14 @@ namespace OpenFences.Shell;
 internal sealed class IconCache
 {
     private const uint Magic = 0x4349464F; // "OFIC"
-    private const int Version = 1;
+    private const int Version = 2;
     private const int MaxEntries = 2048;
 
-    private readonly Dictionary<string, List<(int Size, long Stamp, Picture Px)>> _entries = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, List<(int Size, bool Arrows, long Stamp, Picture Px)>> _entries = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>The icons (one per size) of an item whose file and target look like <paramref name="stamp"/> now.</summary>
-    public List<(int Size, Picture Px)> Find(string name, long stamp) =>
-        _entries.TryGetValue(name, out var icons) ? icons.Where(i => i.Stamp == stamp).Select(i => (i.Size, i.Px)).ToList() : [];
+    /// <summary>The icons (one per size and arrow setting) of an item whose file and target look like <paramref name="stamp"/> now.</summary>
+    public List<(int Size, bool Arrows, Picture Px)> Find(string name, long stamp) =>
+        _entries.TryGetValue(name, out var icons) ? icons.Where(i => i.Stamp == stamp).Select(i => (i.Size, i.Arrows, i.Px)).ToList() : [];
 
     public static IconCache Load(string path)
     {
@@ -38,13 +38,15 @@ internal sealed class IconCache
             for (int i = 0; i < n && i < MaxEntries; i++)
             {
                 string name = r.ReadString();
-                int size = r.ReadInt32(), w = r.ReadInt32(), h = r.ReadInt32();
+                int size = r.ReadInt32();
+                bool arrows = r.ReadBoolean();
+                int w = r.ReadInt32(), h = r.ReadInt32();
                 long stamp = r.ReadInt64();
                 if (w is <= 0 or > 512 || h is <= 0 or > 512) break; // corrupt: keep what was read
                 var px = r.ReadBytes(w * h * 4);
                 if (px.Length != w * h * 4) break;
                 if (!cache._entries.TryGetValue(name, out var icons)) cache._entries[name] = icons = new(1);
-                icons.Add((size, stamp, new Picture(w, h, px)));
+                icons.Add((size, arrows, stamp, new Picture(w, h, px)));
             }
         }
         catch (Exception ex) // corrupt or unreadable: start empty, never fail start-up over a cache
@@ -70,9 +72,10 @@ internal sealed class IconCache
                 w.Write(n);
                 for (int i = 0; i < n; i++)
                 {
-                    var (name, size, px, stamp) = icons[i];
+                    var (name, size, arrows, px, stamp) = icons[i];
                     w.Write(name);
                     w.Write(size);
+                    w.Write(arrows);
                     w.Write(px.Width);
                     w.Write(px.Height);
                     w.Write(stamp ?? ItemFacts.Read(name).Stamp);
@@ -89,7 +92,7 @@ internal sealed class IconCache
 }
 
 /// <param name="Stamp">See <see cref="ItemFacts"/>; null = not known.</param>
-internal readonly record struct CachedIcon(string Name, int Size, Picture Px, long? Stamp = null);
+internal readonly record struct CachedIcon(string Name, int Size, bool Arrows, Picture Px, long? Stamp = null);
 
 /// <summary>What decides an item's icon. Reading it opens the file and may wait for an unreachable server: not on the UI thread.</summary>
 /// <param name="WriteTicks">Last write of the file itself (UTC); 0 = missing or virtual.</param>

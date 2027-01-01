@@ -1,6 +1,7 @@
 using OpenFences.App;
 using OpenFences.Core;
 using OpenFences.Interop;
+using OpenFences.Model;
 using OpenFences.Rendering;
 using OpenFences.Shell;
 
@@ -29,6 +30,7 @@ internal sealed partial class FenceWindow
         _menuOpen = true;
         try { cmd = ShellMenuHost.Show(Hwnd, items.ConvertAll(i => i.Pidl), at, Model.IsPortal ? [] : [(release, L.T("Remove from fence"))], out verb); }
         finally { _menuOpen = false; }
+        RefreshClickThrough();
         if (cmd == release) _mgr.ReleaseToDesktop(items.ConvertAll(i => i.ParsingName), null, this);
         else if (verb == "rename") BeginRenameItem();
         else if (cmd != 0) LookAgain(items, verb);
@@ -41,6 +43,7 @@ internal sealed partial class FenceWindow
         try { run = FenceMenu().Choose(Hwnd, at); }
         finally { _menuOpen = false; }
         run?.Invoke();
+        RefreshClickThrough();
     }
 
     private PopupMenu FenceMenu()
@@ -60,6 +63,7 @@ internal sealed partial class FenceWindow
             .Add(L.T("Rename fence"), BeginRenameFence, keys: "F2")
             .Add(Model.RolledUp ? L.T("Expand") : L.T("Roll up"), ToggleRollUp)
             .Add(Model.Locked ? L.T("Unlock position") : L.T("Lock position"), ToggleLock)
+            .Add(L.T("Mouse click-through"), ToggleClickThrough, check: Model.ClickThrough)
             .Add(L.T("Appearance"), AppearanceMenu())
             .Add(L.T("Page"), PageMenu())
             .Add(L.T("Sort by"), SortMenu());
@@ -92,7 +96,11 @@ internal sealed partial class FenceWindow
             colors.Add(name, () => Change(() => Model.Tint = color), check: string.Equals(color, Model.Tint, StringComparison.OrdinalIgnoreCase));
 
         var sizes = new PopupMenu();
-        foreach (var (name, size) in new[] { (L.T("Match desktop"), 0), (L.T("Small"), 32), (L.T("Medium"), 48), (L.T("Large"), 64), (L.T("Extra large"), 96) })
+        foreach (var (name, size) in new[]
+        {
+            (L.T("Match desktop"), 0), (L.T("Windows list view"), FenceModel.IconSizeList),
+            (L.T("Small"), 32), (L.T("Medium"), 48), (L.T("Large"), 64), (L.T("Extra large"), 96),
+        })
             sizes.Add(name, () => Change(() => Model.IconSize = size), check: Model.IconSize == size);
 
         return new PopupMenu()

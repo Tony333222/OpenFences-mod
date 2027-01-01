@@ -16,7 +16,8 @@ public readonly record struct FenceHit(FencePart Part, Edge Edges = Edge.None, i
 /// <param name="Icon">Size of an icon in device pixels.</param>
 /// <param name="Height">Of the open fence.</param>
 /// <param name="Items">How many there are to show.</param>
-public readonly record struct FenceMetrics(uint Dpi, int Icon, int Width, int Height, int Items)
+/// <param name="List">Windows 列表模式：图标在左、名称在右的单列列表。</param>
+public readonly record struct FenceMetrics(uint Dpi, int Icon, int Width, int Height, int Items, bool List = false)
 {
     public int Px(float at100Percent) => (int)MathF.Round(at100Percent * Dpi / 96f);
 
@@ -31,15 +32,20 @@ public readonly record struct FenceMetrics(uint Dpi, int Icon, int Width, int He
     public float Glyph => 12 * Dpi / 96f;
     public int LabelLine => Px(16);
     private int Pad => Px(8);
-    private int MinCellW => Math.Max(Icon + Px(30), Px(78));
-    private int CellH => Px(8) + Icon + Gap + 2 * LabelLine + Px(6);
+    /// <summary>间距随图标大小收紧（48 及以上保持原样，最小一半）。</summary>
+    private float SpacingScale => Math.Clamp(Icon / (48f * Dpi / 96f), 0.5f, 1f);
+    private int Spacing(float at100Percent) => (int)MathF.Round(at100Percent * Dpi / 96f * SpacingScale);
+    private int MinCellW => List ? Px(120) : Math.Max(Icon + Spacing(30), Px(44));
+    private int CellH => List
+        ? Math.Max(Icon, LabelLine) + Px(6)
+        : Spacing(8) + Icon + Spacing(4) + 2 * LabelLine + Spacing(6);
 
     public int MinWidth => MinCellW + 2 * Pad;
     public int MinHeight => Title + CellH * 2 / 3;
 
     // ---- items ------------------------------------------------------------------------------
 
-    public FenceGrid Grid => new(MinCellW, CellH, Math.Max(1, Width - 2 * Pad), Items);
+    public FenceGrid Grid => new(List ? Math.Max(1, Width - 2 * Pad) : MinCellW, CellH, Math.Max(1, Width - 2 * Pad), Items);
     /// <summary>The part of the content that can be seen when the fence is open.</summary>
     public RectI View => RectI.FromLTRB(1, Title, Width - 1, Math.Max(Title, Height - 1));
     public int MaxScroll => Math.Max(0, Grid.Height + 2 * Gap - View.H);
@@ -52,8 +58,12 @@ public readonly record struct FenceMetrics(uint Dpi, int Icon, int Width, int He
         return Grid.Cell(index).Offset(x, y);
     }
 
-    public RectI IconIn(RectI cell) => new(cell.X + (cell.W - Icon) / 2, cell.Y + Px(8), Icon, Icon);
-    public RectI LabelIn(RectI cell) => new(cell.X + Gap, cell.Y + Px(8) + Icon + Gap, cell.W - 2 * Gap, 2 * LabelLine);
+    public RectI IconIn(RectI cell) => List
+        ? new(cell.X + Gap, cell.Y + (cell.H - Icon) / 2, Icon, Icon)
+        : new(cell.X + (cell.W - Icon) / 2, cell.Y + Spacing(8), Icon, Icon);
+    public RectI LabelIn(RectI cell) => List
+        ? new(cell.X + Gap + Icon + Spacing(6), cell.Y + (cell.H - LabelLine) / 2, Math.Max(0, cell.W - 2 * Gap - Icon - Spacing(6)), LabelLine)
+        : new(cell.X + Gap, cell.Y + Spacing(8) + Icon + Spacing(4), cell.W - 2 * Gap, 2 * LabelLine);
 
     public (int From, int To) Visible(int scroll, int shownHeight) =>
         Grid.Between(Math.Max(0, scroll - Gap), Math.Max(0, Math.Min(shownHeight, Height) - Title - Gap + scroll));
@@ -79,6 +89,8 @@ public readonly record struct FenceMetrics(uint Dpi, int Icon, int Width, int He
         bool after = index > 0 && (index >= Items || index % Grid.Columns == 0);
         var c = Cell(after ? index - 1 : index, scroll);
         int w = Math.Max(2, Px(2));
+        if (List) // 单列列表：插入线横放在行与行之间
+            return new RectI(c.X + Gap, (after ? c.Bottom : c.Y) - w / 2, Math.Max(2, c.W - 2 * Gap), w);
         return new RectI((after ? c.Right : c.X) - w / 2, c.Y + Px(6), w, c.H - Px(12));
     }
 

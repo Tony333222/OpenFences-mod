@@ -15,7 +15,7 @@ using RectI = OpenFences.Core.RectI;
 
 namespace OpenFences.Rendering;
 
-public enum TileKind { Label, Title, Note, Button, Glyph, Fill, Ring }
+public enum TileKind { Label, LabelLeft, Title, Note, Button, Glyph, Fill, Ring }
 
 /// <summary>A small part of a fence that looks the same in every frame: a piece of text, a symbol, a rounded shape.</summary>
 /// <param name="Size">Of the text; the radius of a shape. The line of a <see cref="TileKind.Ring"/> is a quarter of it wide.</param>
@@ -197,10 +197,10 @@ public sealed class Renderer : IDisposable
         if (_formats.TryGetValue((kind, size), out var f)) return f;
         f = _dwrite.CreateTextFormat(kind == TileKind.Glyph ? _glyphFamily : _textFamily, null,
             kind == TileKind.Title ? FontWeight.SemiBold : FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, size, "");
-        f.TextAlignment = kind == TileKind.Title ? TextAlignment.Leading : TextAlignment.Center;
-        f.ParagraphAlignment = kind is TileKind.Label or TileKind.Note ? ParagraphAlignment.Near : ParagraphAlignment.Center;
-        f.WordWrapping = kind switch { TileKind.Label => WordWrapping.EmergencyBreak, TileKind.Note => WordWrapping.Wrap, _ => WordWrapping.NoWrap };
-        if (kind is TileKind.Label or TileKind.Note) f.SetLineSpacing(LineSpacingMethod.Uniform, size * 4 / 3, size);
+        f.TextAlignment = kind is TileKind.Title or TileKind.LabelLeft ? TextAlignment.Leading : TextAlignment.Center;
+        f.ParagraphAlignment = kind is TileKind.Label or TileKind.LabelLeft or TileKind.Note ? ParagraphAlignment.Near : ParagraphAlignment.Center;
+        f.WordWrapping = kind switch { TileKind.Label or TileKind.LabelLeft => WordWrapping.EmergencyBreak, TileKind.Note => WordWrapping.Wrap, _ => WordWrapping.NoWrap };
+        if (kind is TileKind.Label or TileKind.LabelLeft or TileKind.Note) f.SetLineSpacing(LineSpacingMethod.Uniform, size * 4 / 3, size);
         using var sign = _dwrite.CreateEllipsisTrimmingSign(f);
         f.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character }, sign);
         _formats[(kind, size)] = f;

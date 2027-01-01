@@ -18,8 +18,8 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     /// <summary>What the pressed mouse button does. Title and Item: nothing yet, until the mouse has moved a bit.</summary>
     private enum Dragging { None, Title, Item, Moving, Resizing, Band, Thumb }
 
-    private const nuint TimerPeekOpen = 10, TimerPeekClose = 11;
-    private const int PeekOpenMs = 300, PeekCloseMs = 350;
+    private const nuint TimerPeekOpen = 10, TimerPeekClose = 11, TimerClickThrough = 12;
+    private const int PeekOpenMs = 300, PeekCloseMs = 350, ClickThroughPollMs = 20;
     /// <summary>More than this many items are only opened after a question.</summary>
     private const int ManyItems = 15;
 
@@ -28,6 +28,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     private float _scroll, _scrollTarget;
     private float _roll, _rollTarget; // 0 = open, 1 = rolled up
     private bool _peeking, _menuOpen;
+    private bool _through; // 当前窗口已设为鼠标穿透（WS_EX_TRANSPARENT）
 
     private Dragging _drag;
     private POINT _dragFrom;
@@ -81,10 +82,12 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         // (a hung Explorer would otherwise hang us, including during shutdown).
         uint ex = Native.WS_EX_LAYERED | 0x4 /*WS_EX_NOPARENTNOTIFY*/ | (parent != 0 ? 0 : Native.WS_EX_TOOLWINDOW);
         var pos = _mgr.ToParent(new POINT(Body.X - Metrics.Shadow, Body.Y - Metrics.Shadow));
+        _through = false;
         Create(ex, style, pos.X, pos.Y, Body.W + 2 * Metrics.Shadow, ShownHeight + 2 * Metrics.Shadow, parent, "OpenFences fence");
         DropTarget.Register(Hwnd, this, _mgr.DropHelper);
         Render();
         Raise(Native.SWP_SHOWWINDOW);
+        RefreshClickThrough();
     }
 
     /// <summary>In front of the other fences: it is being opened or moved over them.</summary>
@@ -100,6 +103,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     protected override void OnWindowDestroyed()
     {
+        _through = false;
         _mgr.Guides.Hide();
         _mgr.OnFenceWindowLost(this);
     }
@@ -132,8 +136,11 @@ internal sealed unsafe partial class FenceWindow : Win32Window
 
     private void Measure()
     {
-        int icon = Model.IconSize > 0 ? Model.IconSize : _mgr.DesktopIconSize;
-        _view.Metrics = new FenceMetrics(Dpi, (int)MathF.Round(icon * Dpi / 96f), Body.W, Body.H, Items.Count);
+        bool list = Model.IsListView;
+        int icon = Model.IconSize > 0 ? Model.IconSize
+            : list ? FenceModel.ListViewIconSize
+            : _mgr.DesktopIconSize;
+        _view.Metrics = new FenceMetrics(Dpi, (int)MathF.Round(icon * Dpi / 96f), Body.W, Body.H, Items.Count, list);
         _scrollTarget = Math.Clamp(_scrollTarget, 0, Metrics.MaxScroll);
         _scroll = Math.Clamp(_scroll, 0, Metrics.MaxScroll);
     }
@@ -164,6 +171,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     {
         Measure();
         Render();
+        RefreshClickThrough();
     }
 
     /// <summary>What stands where no items are.</summary>
@@ -250,6 +258,15 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         Render();
     }
 
+    /// <summary>内容区的鼠标点击穿透到桌面；标题栏仍然可操作。</summary>
+    private void ToggleClickThrough()
+    {
+        Model.ClickThrough = !Model.ClickThrough;
+        _mgr.ScheduleSave();
+        RefreshClickThrough();
+        Render();
+    }
+
     /// <summary>Opens a rolled-up fence while the mouse is there.</summary>
     private void Peek(bool open)
     {
@@ -308,7 +325,12 @@ internal sealed unsafe partial class FenceWindow : Win32Window
                 ClosePeekSoon();
                 Render();
                 return 0;
+            case Native.WM_SHOWWINDOW:
+                if (w != 0) RefreshClickThrough();
+                else { SetClickThrough(false); Native.KillTimer(Hwnd, TimerClickThrough); }
+                return 0;
             case Native.WM_TIMER:
+                if ((nuint)w == TimerClickThrough) { RefreshClickThrough(); return 0; }
                 Native.KillTimer(Hwnd, (nuint)w);
                 if ((nuint)w == TimerPeekOpen && _view.Hovered) Peek(true);
                 else if ((nuint)w != TimerPeekClose || _view.Hovered || !_peeking) return 0;
@@ -355,10 +377,62 @@ internal sealed unsafe partial class FenceWindow : Win32Window
     /// <summary>A pinned fence shows no resize cursors on its edges.</summary>
     private static nint CursorFor(Edge e, bool locked) => locked && e != Edge.None ? CursorFor(Edge.None) : CursorFor(e);
 
+    /// <summary>
+    /// 只有围栏内容区的空白处（以及阴影）让鼠标穿透；标题栏、图标、名称、滚动条和边缘仍然可操作。
+    /// </summary>
+    private bool ClickThroughAt(POINT screen)
+    {
+        int s = Metrics.Shadow;
+        if (screen.X < Body.X - s || screen.X >= Body.Right + s || screen.Y < Body.Y - s || screen.Y >= Body.Y + ShownHeight + s) return false;
+        int x = screen.X - Body.X, y = screen.Y - Body.Y;
+        if (x >= 0 && x < Body.W && y >= 0 && y < Metrics.Title) return false; // 标题栏
+        return HitScreen(screen).Part is FencePart.None or FencePart.Content;
+    }
+
+    /// <summary>按当前光标位置与设置，更新该栅栏是否鼠标穿透；穿透时定时检查光标是否回到标题栏。</summary>
+    private void RefreshClickThrough()
+    {
+        if (Hwnd == 0) { _through = false; return; }
+        bool through = Model.ClickThrough && _drag == Dragging.None && !_menuOpen
+            && Native.GetCursorPos(out var at) && ClickThroughAt(at);
+        SetClickThrough(through);
+        if (!through)
+        {
+            Native.KillTimer(Hwnd, TimerClickThrough);
+            return;
+        }
+        if (_view.Hovered || _view.Hover.Part != FencePart.None)
+        {
+            (_view.Hovered, _view.Hover) = (false, default);
+            Native.KillTimer(Hwnd, TimerPeekOpen);
+            ClosePeekSoon();
+            Render();
+        }
+        Native.SetTimer(Hwnd, TimerClickThrough, ClickThroughPollMs, 0);
+    }
+
+    /// <summary>切换 WS_EX_TRANSPARENT：让鼠标消息落到下面的桌面窗口。</summary>
+    private void SetClickThrough(bool on)
+    {
+        _through = on;
+        if (Hwnd == 0) return;
+        uint style = (uint)(long)Native.GetWindowLongPtrW(Hwnd, Native.GWL_EXSTYLE);
+        uint want = on ? style | Native.WS_EX_TRANSPARENT : style & ~Native.WS_EX_TRANSPARENT;
+        if (want == style) return;
+        Native.SetWindowLongPtrW(Hwnd, Native.GWL_EXSTYLE, (nint)(long)want);
+        Native.SetWindowPos(Hwnd, 0, 0, 0, 0, 0,
+            Native.SWP_NOMOVE | Native.SWP_NOSIZE | Native.SWP_NOZORDER | Native.SWP_NOACTIVATE | Native.SWP_FRAMECHANGED);
+    }
+
     private void OnMouseMove(int keys, nint l)
     {
         Touch();
         if ((keys & Native.MK_LBUTTON) == 0) EndDrag(); // it came up over a dialog, e.g. about the name that the click has ended
+        if (Model.ClickThrough && _drag == Dragging.None)
+        {
+            RefreshClickThrough();
+            if (_through) return; // the cursor is over the content: the desktop gets the mouse from here on
+        }
         if (!_view.Hovered)
         {
             _view.Hovered = true;
@@ -504,6 +578,7 @@ internal sealed unsafe partial class FenceWindow : Win32Window
         (_view.Band, _view.ThumbHeld) = (default, false);
         Selection.EndBand();
         if (was is Dragging.Moving or Dragging.Resizing) _mgr.CapturePlacement(this);
+        RefreshClickThrough();
         Render();
     }
 

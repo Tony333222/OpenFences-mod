@@ -24,10 +24,21 @@ public sealed class FenceModel
     public int Page { get; set; }
     /// <summary>Desktop-absolute parsing names, in display order.</summary>
     public ItemList Items { get; set; } = [];
-    /// <summary>Icon size in logical pixels; 0 = follow the desktop's icon size.</summary>
+    /// <summary>
+    /// Icon size in logical pixels; 0 = follow the desktop's icon size;
+    /// <see cref="IconSizeList"/> = Windows list view (16 px icons, one column with labels on the right).
+    /// </summary>
     public int IconSize { get; set; }
+    /// <summary>图标大小选择“Windows 列表模式”时的取值。</summary>
+    public const int IconSizeList = -1;
+    /// <summary>Windows 列表模式下的图标大小（逻辑像素，随 DPI 缩放）。</summary>
+    public const int ListViewIconSize = 16;
+    [JsonIgnore]
+    public bool IsListView => IconSize == IconSizeList;
     /// <summary>Show the system shortcut arrow on shortcut icons; off = the plain icon.</summary>
     public bool ShortcutArrows { get; set; } = true;
+    /// <summary>Mouse click-through: clicks on the content area go to the desktop; the title bar stays usable.</summary>
+    public bool ClickThrough { get; set; }
     /// <summary>Background transparency in percent: 0 = solid acrylic, 100 = only icons and labels.</summary>
     public int Transparency { get; set; }
     /// <summary>Non-null = folder portal: the fence shows this folder and <see cref="Items"/> stays empty.</summary>

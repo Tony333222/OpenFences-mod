@@ -133,7 +133,7 @@ public sealed class FencePainter(Renderer renderer)
                 var at = m.IconIn(cell);
                 _pieces.Add(new Piece(null, picture, _margin + at.X + (at.W - picture.Width) / 2, _margin + at.Bottom - picture.Height, Shift(clip)));
             }
-            Text(TileKind.Label, item.DisplayName, m.LabelText, ink, m.LabelIn(cell), clip);
+            Text(m.List ? TileKind.LabelLeft : TileKind.Label, item.DisplayName, m.LabelText, ink, m.LabelIn(cell), clip);
         }
     }
 
